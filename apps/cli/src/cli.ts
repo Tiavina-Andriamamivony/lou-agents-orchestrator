@@ -30,6 +30,7 @@ import { AGENT_RUNTIME_NAMES, readAgentRuntimeName } from './run/agent-runtime-f
 import type { AgentRuntimeName } from './run/agent-runtime-factory.ts';
 import { createNodeRunsStore, runListRuns } from './runs/runs-list.ts';
 import type { RunsStore } from './runs/runs-list.ts';
+import { runTui } from './tui/tui-command.ts';
 import {
   createNodeConstitutionWriter,
   runConstitution,
@@ -44,10 +45,15 @@ const RUNTIME_FLAG = '--runtime';
 const USAGE = `Usage: lou <command> [args]
 
 Commands:
+  (none)    Open the interactive TUI: overview, run inspector, logs, agents, configuration.
   doctor  Check the runtime prerequisites: lou doctor [--runtime opencode|claude].
   init    Read-only project onboarding report: lou init [--json].
   run     Drive one or more GitHub issues to a pull request: lou run <issue-number> [<issue-number> ...] [--dry-run] [--runtime opencode|claude] [--model <name>] [--model-by-agent planner=...,developer=...] [--mcp name=command] [--max-cost-usd <usd>] [--max-time-min <minutes>] [--agent-timeout-min <minutes>] [--max-concurrency <n>].
   runs    List finished and in-flight runs: lou runs [--json].
+  inspect Inspect one run: lou inspect <issue-number>.
+  logs    Read the log of one run: lou logs <issue-number>.
+  agents  List the agent roles: lou agents.
+  config  Show the configuration: lou config.
   constitution  Show or create the project constitution: lou constitution [--init] [--force] [--json].
   upgrade Self-update to the latest Lou version: lou upgrade [<version>].`;
 
@@ -79,7 +85,74 @@ const COMMANDS: Record<string, CommandHandler> = {
   upgrade: handleUpgrade,
   runs: handleRuns,
   constitution: handleConstitution,
+  inspect: handleInspect,
+  logs: handleLogs,
+  agents: handleAgents,
+  config: handleConfig,
 };
+
+function handleInspect(argv: readonly string[], env: CliEnv): Promise<number> {
+  const issueNumber = readIssueArgument(argv);
+  if (issueNumber === null) {
+    env.err('Usage: lou inspect <issue-number>');
+    return Promise.resolve(1);
+  }
+  return runTui({
+    cwd: env.cwd,
+    version: readVersion(),
+    screen: 'inspector',
+    issueNumber,
+    tab: 'timeline',
+    interactive: resolveInteractive(env),
+    out: env.out,
+  });
+}
+
+function handleLogs(argv: readonly string[], env: CliEnv): Promise<number> {
+  const issueNumber = readIssueArgument(argv);
+  if (issueNumber === null) {
+    env.err('Usage: lou logs <issue-number>');
+    return Promise.resolve(1);
+  }
+  return runTui({
+    cwd: env.cwd,
+    version: readVersion(),
+    screen: 'inspector',
+    issueNumber,
+    tab: 'logs',
+    interactive: resolveInteractive(env),
+    out: env.out,
+  });
+}
+
+function handleAgents(_argv: readonly string[], env: CliEnv): Promise<number> {
+  return runTui({
+    cwd: env.cwd,
+    version: readVersion(),
+    screen: 'agents',
+    interactive: resolveInteractive(env),
+    out: env.out,
+  });
+}
+
+function handleConfig(_argv: readonly string[], env: CliEnv): Promise<number> {
+  return runTui({
+    cwd: env.cwd,
+    version: readVersion(),
+    screen: 'config',
+    interactive: resolveInteractive(env),
+    out: env.out,
+  });
+}
+
+function readIssueArgument(argv: readonly string[]): number | null {
+  const value = argv[1];
+  if (value === undefined) {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 function handleDoctor(argv: readonly string[], env: CliEnv): Promise<number> {
   const parsed = parseDoctorArguments(argv);
@@ -258,11 +331,20 @@ export function runCli(argv: readonly string[], env: CliEnv): Promise<number> {
     env.out(`lou ${readVersion()}`);
     return Promise.resolve(0);
   }
+  if (command === '') {
+    return runTui({
+      cwd: env.cwd,
+      version: readVersion(),
+      screen: 'overview',
+      interactive: resolveInteractive(env),
+      out: env.out,
+    });
+  }
   const handler = COMMANDS[command];
   if (handler !== undefined) {
     return handler(argv, env);
   }
-  env.err(command === '' ? USAGE : `Unknown command: ${command}\n\n${USAGE}`);
+  env.err(`Unknown command: ${command}\n\n${USAGE}`);
   return Promise.resolve(1);
 }
 

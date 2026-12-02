@@ -359,17 +359,31 @@ describe('runCli', () => {
     expect(collector.err.join('\n')).toContain('Usage: lou runs [--json]');
   });
 
-  it('prints usage when no command is given', async () => {
+  it('opens the TUI overview when no command is given', async () => {
     const collector = createCollector();
     const code = await runCli([], {
+      reader: createMemoryReader({}),
+      cwd: '',
+      interactive: false,
+      out: (line: string) => collector.out.push(line),
+      err: (line: string) => collector.err.push(line),
+    });
+
+    expect(code).toBe(0);
+    expect(collector.out.join('\n')).toContain('RECENT RUNS');
+  });
+
+  it('prints the usage on request', async () => {
+    const collector = createCollector();
+    const code = await runCli(['--help'], {
       reader: createMemoryReader({}),
       cwd: '',
       out: (line: string) => collector.out.push(line),
       err: (line: string) => collector.err.push(line),
     });
 
-    expect(code).toBe(1);
-    expect(collector.err.join('\n')).toContain('Usage: lou <command>');
+    expect(code).toBe(0);
+    expect(collector.out.join('\n')).toContain('Usage: lou <command>');
   });
 
   it('prints the lou version', async () => {
