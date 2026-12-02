@@ -8,12 +8,109 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-07](#f-07-a-terminal-native-tui-makes-every-run-inspectable)      | A terminal-native TUI makes every run inspectable      | shipped | `6796214`, `d0cce10`                 |
 | [F-06](#f-06-local-launcher-uses-a-runtime-that-can-transform-types) | Local launcher uses a runtime that can transform types | shipped | — (local launcher, outside the repo) |
 | [F-05](#f-05-staging-is-verified-against-git)                        | Staging is verified against git                        | shipped | `ad8b8d2`                            |
 | [F-04](#f-04-a-run-stops-when-the-developer-stops-working)           | A run stops when the developer stops working           | shipped | `d645d35`                            |
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-07 A terminal-native TUI makes every run inspectable
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-07                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `6796214` (the TUI), `d0cce10` (the recorded title and usage)                    |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** Until now, if you wanted to know what happened during an agent run,
+your only options were one line per run from `lou runs`, or reading a JSON file by hand.
+Now you open a terminal interface, move with the arrow keys, and see the run the way a
+developer tool should show it: what ran, in which order, for how long, with which tool
+calls, and what it cost.
+
+**What it does.**
+
+- `lou` with no argument opens the interactive overview: the project, the engine state, the
+  provider, five metrics, and the list of recent runs.
+- `lou inspect <issue>` opens the Run Inspector of one run: its identity, its status, its
+  duration, and five panels — timeline, agents, tool calls, logs, costs & usage.
+- `lou logs <issue>`, `lou agents` and `lou config` open the matching screens.
+- Every screen is keyboard-driven: `↑↓` navigate, `⏎` inspect, `/` search, `Tab` change
+  panel, `f` filter, `Esc` back, `q` quit.
+- When the output is not a terminal, the same screen is printed as a static report, so the
+  command stays usable in a script or in CI.
+
+**Why it matters.** The audit trail already recorded every step of every run — the data was
+there, but it was only readable as raw JSON-lines. Observability was the product promise
+(`onboarding.md` §4, P-4) and the Run Inspector is where that promise becomes true.
+
+**How it works.**
+
+1. `apps/cli/src/tui/data/run-store.ts` reads `.lou/runs/run-<issue>.summary.json` and
+   `.lou/runs/run-<issue>.jsonl` and projects them into a `RunRecord`.
+2. `apps/cli/src/tui/data/projections.ts` turns the audit events into a timeline, one
+   record per agent, and one record per tool call. The events are the source of truth; the
+   projections never invent a step.
+3. `apps/cli/src/tui/views/*` renders each screen as pure functions returning lines. No
+   screen touches the terminal directly, so every screen is testable without a TTY.
+4. `apps/cli/src/tui/app/reducer.ts` is the state machine: every key maps to a new state.
+   `apps/cli/src/tui/terminal.ts` owns the terminal (raw mode, alternate screen) and nothing
+   else.
+5. `apps/cli/src/run/run-usage.ts` keeps the real token usage reported by the runtime, per
+   agent, and `d0cce10` writes it — with the issue title — into the run summary so the
+   Costs & Usage panel shows measured numbers, never estimates.
+
+**Problems encountered**
+
+| Symptom                                                                                                                         | Source                                                                      | Proof                                                                                                                             | Resolution                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `lou` printed a usage text and exited, so the product had no screen of its own — the opposite of a tool meant to observe agents | `apps/cli/src/cli.ts` before `6796214`                                      | `apps/cli/test/cli.test.ts` → `opens the TUI overview when no command is given` fails with `expected 0 to be 1` before the change | `lou` with no argument now opens the overview                                            |
+| The runs table could not show what a run was about: the summary file had no title, only an issue number                         | `apps/cli/src/run/run-command.ts` before `d0cce10`                          | `apps/cli/test/tui/run-store.test.ts` → `reads the summary and the audit trail of a finished run` reads `title` from the summary  | The issue title is written into the run summary by `writeSummary`                        |
+| The Costs & Usage panel would have had to invent numbers, because the token usage reported by the runtime was never stored      | `apps/cli/src/run/agent-stream.ts:48` — the usage was only rendered live    | `apps/cli/test/tui/views.test.ts` → `says nothing was recorded instead of estimating a cost`                                      | `RunUsageTracker` keeps the last reported usage per agent and `writeSummary` persists it |
+| A run in progress had no summary file yet, so it could not appear at all in the overview                                        | `apps/cli/src/tui/data/run-store.ts` — the summary was the only entry point | `apps/cli/test/tui/run-store.test.ts` → `shows a run that has no summary yet as running`                                          | A run without a summary is read from its audit trail and shown as running                |
+| A malformed audit line would have crashed the whole overview                                                                    | `apps/cli/src/tui/data/run-store.ts` — `JSON.parse` without a guard         | `apps/cli/test/tui/run-store.test.ts` → `skips a malformed audit line instead of failing`                                         | Unparsable lines are skipped; the rest of the run is still shown                         |
+
+**Proof**
+
+```
+apps/cli/test/tui/keys.test.ts        6 tests — the keyboard decoder
+apps/cli/test/tui/reducer.test.ts    10 tests — every key transition
+apps/cli/test/tui/projections.test.ts 8 tests — audit events to timeline, agents, tool calls, logs
+apps/cli/test/tui/run-store.test.ts   4 tests — reading .lou/runs
+apps/cli/test/tui/views.test.ts       8 tests — every screen, including the honesty of the cost panel
+apps/cli/test/tui/cli-tui.test.ts     6 tests — the commands lou, lou inspect, lou agents, lou config
+```
+
+```
+$ cd /home/yuta/NeuraNote
+$ lou
+▍ LOU / AGENT ORCHESTRATOR  v0.7.1.0
+  Developer tooling · Terminal-native experience
+
+  PROJECT   /home/yuta/NeuraNote
+  ENGINE    ready
+  PROVIDER  opencode
+
+  ▸ OVERVIEW
+
+  Total runs    Running     Success rate    Tokens        Avg duration
+  1             0           0%              0             1h 18m
+
+  ▸ RECENT RUNS
+
+  ID          TASK                                        STATUS            DURATION
+▍run-1       #1                                          ● NEEDS HUMAN       1h 18m
+
+  ↑↓ Navigate   ⏎ Inspect   / Search   n New run   q Quit
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 
