@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 const flag = args.indexOf('--dir');
 const record = {
   cwd: process.cwd(),
-  dir: flag === -1 ? null : args[flag + 1],
+  dir: flag === -1 ? process.cwd() : args[flag + 1],
   args,
 };
 

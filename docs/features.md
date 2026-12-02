@@ -8,6 +8,7 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-08](#f-08-the-opencode-adapter-speaks-the-language-of-opencode)   | The opencode adapter speaks the language of opencode   | shipped | `4d78d7d`                            |
 | [F-07](#f-07-a-terminal-native-tui-makes-every-run-inspectable)      | A terminal-native TUI makes every run inspectable      | shipped | `6796214`, `d0cce10`                 |
 | [F-06](#f-06-local-launcher-uses-a-runtime-that-can-transform-types) | Local launcher uses a runtime that can transform types | shipped | — (local launcher, outside the repo) |
 | [F-05](#f-05-staging-is-verified-against-git)                        | Staging is verified against git                        | shipped | `ad8b8d2`                            |
@@ -15,6 +16,84 @@ A record without a reproducible proof is not a record.
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-08 The opencode adapter speaks the language of opencode
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-08                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `4d78d7d` (the fix and its tests)                                                |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** `lou run` could not start a single agent. The runtime sent the opencode
+CLI a flag that no longer exists, and it named agents that opencode has never heard of.
+Every run died in the first second. The adapter now says what opencode understands, and
+the workspace is where the process already is.
+
+**What it does.**
+
+- The agent runs **inside** the workspace: the runtime sets the working directory of the
+  process instead of naming the directory as a flag.
+- Lou's roles are translated into the agents opencode actually has, with the least
+  privilege kept: `planner`, `test-designer` and `reviewer` get the read-only agent
+  (`plan`); `test-writer` and `developer` get the writing agent (`build`); a role the
+  adapter does not know gets the read-only one.
+- A canary test runs the **real** installed binary with the exact flags and agent names
+  the runtime sends, so the next time opencode changes its contract, the suite fails
+  before a user does.
+
+**Why it matters.** The product promise is a ticket carried to delivered code. The runtime
+adapter is the only door to the agent, and it was shut. Every other guarantee of Lou — the
+audit trail, the human gate, the reviewer, the pull request — was unreachable behind it.
+
+**How it works.**
+
+1. `packages/runtimes/opencode/src/opencode-runtime.ts` — `buildArgs()` no longer emits
+   `--dir`; the runner is called with `cwd: input.workspace`.
+2. `packages/runtimes/opencode/src/opencode-agents.ts` — `openCodeAgent(role)` maps a Lou
+   role to an opencode agent. The table is the least-privilege boundary; the default for an
+   unknown role is the read-only agent.
+3. `packages/runtimes/opencode/test/opencode-integration.test.ts` — the canary runs the
+   installed binary with a model that does not exist: opencode validates the flags, then
+   the agent, then the model. The test asserts it reached the model, so the flags and the
+   agent name were both accepted, and it costs no model call.
+
+**Problems encountered**
+
+| Symptom                                                                                                     | Source                                                                                                    | Proof                                                                                                                                                              | Resolution                                                                                          |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Every run stopped in the planner, in 0s, with `Run failed: planner output must contain PLAN_TITLE: <value>` | `.lou/runs/run-80/agents/planner-run-80.log` — the raw agent output was the help text of the CLI          | `apps/cli/test/run-wiring.test.ts` was green: the wiring was tested with a fake binary, never with the real one                                                    | The canary test now runs the installed binary and asserts the flags it accepts                      |
+| The real CLI refused the run before doing anything: `Unrecognized flag: --dir in command opencode run`      | `packages/runtimes/opencode/src/opencode-runtime.ts` — `buildArgs()`                                      | `packages/runtimes/opencode/test/opencode-runtime.test.ts` → `never passes a flag the opencode CLI does not accept` failed with the flag in the arguments          | `--dir` removed; the workspace is the working directory of the process                              |
+| The real CLI refused the agent: `Agent not found: "planner"`                                                | `packages/runtimes/opencode/src/opencode-runtime.ts` — `--agent <role>` sent the Lou role                 | `packages/runtimes/opencode/test/opencode-runtime.test.ts` → `gives the roles that only read the opencode plan agent` failed with `developer` in the arguments     | `openCodeAgent()` translates the role; the read-only roles get `plan`, the writing ones get `build` |
+| The fake binary in the tests could not catch either defect: it accepted whatever it was given               | `packages/runtimes/opencode/test/fake-agent-binary.ts` — it read `--dir` instead of the working directory | `packages/runtimes/opencode/test/opencode-integration.test.ts` → `makes the agent work in the workspace it was given` passed while the real binary refused the run | The fake binary now records the working directory as the workspace when no `--dir` is given         |
+
+**Proof**
+
+```
+packages/runtimes/opencode/test/opencode-runtime.test.ts       23 tests — the flags, the role mapping, the workspace
+packages/runtimes/opencode/test/opencode-integration.test.ts     5 tests — the real installed binary, including the canary
+packages/runtimes/opencode/test/opencode-events.test.ts          12 tests — the event stream
+packages/runtimes/opencode/test/opencode-event-reader.test.ts    6 tests — the reader
+```
+
+```text
+$ opencode run --dir /tmp "x"
+ERROR
+  Unrecognized flag: --dir in command opencode run
+
+$ opencode run --format json --thinking --agent planner --print-logs "x"
+{"type":"error","message":"Agent not found: \"planner\""}
+
+$ opencode run --format json --thinking --agent build --model opencode/deepseek-v4.1-flash-free --print-logs "reply with ok"
+{"type":"text","text":"ok"}
+{"type":"step_finish","reason":"stop","cost":0,"tokens":{"input":4963,"output":3}}
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 

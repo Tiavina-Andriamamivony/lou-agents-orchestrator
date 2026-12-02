@@ -13,6 +13,11 @@ const INPUT = {
 const SUCCESS = { exitCode: 0, stdout: 'ok', stderr: '', interrupted: false };
 const ABORTED = { exitCode: -1, stdout: '', stderr: '', interrupted: true };
 
+function agentOf(args: readonly string[] | undefined): string | undefined {
+  const index = (args ?? []).indexOf('--agent');
+  return index === -1 ? undefined : args?.[index + 1];
+}
+
 describe('OpenCodeRuntime', () => {
   it('invokes the opencode binary with the run command, agent and instructions', async () => {
     const runner = new FakeRunner();
@@ -31,13 +36,44 @@ describe('OpenCodeRuntime', () => {
       '--format',
       'json',
       '--thinking',
-      '--dir',
-      INPUT.workspace,
       '--agent',
-      'developer',
+      'build',
       '--print-logs',
       'implement password reset',
     ]);
+  });
+
+  it('gives the roles that only read the opencode plan agent', async () => {
+    const runner = new FakeRunner();
+    const runtime = new OpenCodeRuntime({ runner });
+
+    const pending = runtime.run({ ...INPUT, agent: 'planner' });
+    runner.complete(SUCCESS);
+    await pending;
+
+    expect(agentOf(runner.calls[0]?.args)).toBe('plan');
+  });
+
+  it('gives the roles that write the opencode build agent', async () => {
+    const runner = new FakeRunner();
+    const runtime = new OpenCodeRuntime({ runner });
+
+    const pending = runtime.run({ ...INPUT, agent: 'test-writer' });
+    runner.complete(SUCCESS);
+    await pending;
+
+    expect(agentOf(runner.calls[0]?.args)).toBe('build');
+  });
+
+  it('gives an unknown role the read-only agent instead of an opencode error', async () => {
+    const runner = new FakeRunner();
+    const runtime = new OpenCodeRuntime({ runner });
+
+    const pending = runtime.run({ ...INPUT, agent: 'auditor' });
+    runner.complete(SUCCESS);
+    await pending;
+
+    expect(agentOf(runner.calls[0]?.args)).toBe('plan');
   });
 
   it('forwards an explicit timeout to the command runner', async () => {
@@ -51,7 +87,7 @@ describe('OpenCodeRuntime', () => {
     expect(runner.calls[0]?.options.timeoutMs).toBe(1_200_000);
   });
 
-  it('tells opencode which directory to work in', async () => {
+  it('never passes a flag the opencode CLI does not accept', async () => {
     const runner = new FakeRunner();
     const runtime = new OpenCodeRuntime({ runner });
 
@@ -60,10 +96,20 @@ describe('OpenCodeRuntime', () => {
     await pending;
 
     const args = runner.calls[0]?.args ?? [];
-    const flag = args.indexOf('--dir');
 
-    expect(flag).toBeGreaterThan(-1);
-    expect(args[flag + 1]).toBe(INPUT.workspace);
+    expect(args).not.toContain('--dir');
+    expect(args).not.toContain('--worktree');
+  });
+
+  it('runs the agent inside the workspace instead of naming it as a flag', async () => {
+    const runner = new FakeRunner();
+    const runtime = new OpenCodeRuntime({ runner });
+
+    const pending = runtime.run(INPUT);
+    runner.complete(SUCCESS);
+    await pending;
+
+    expect(runner.calls[0]?.options.cwd).toBe(INPUT.workspace);
   });
 
   it('passes the workspace as working directory and a default timeout', async () => {

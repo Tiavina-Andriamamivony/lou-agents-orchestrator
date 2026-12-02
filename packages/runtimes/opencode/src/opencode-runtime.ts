@@ -3,6 +3,7 @@ import { NodeCommandRunner } from '@lou/command-runner';
 import type { AgentRuntime } from '@lou/agent-runtime';
 import type { AgentRunInput, AgentRunResult, AgentStatus } from '@lou/agent-runtime';
 import { OpenCodeEventReader } from './opencode-event-reader.ts';
+import { openCodeAgent } from './opencode-agents.ts';
 
 const DEFAULT_TIMEOUT_MS = 1_800_000;
 const MCP_CONFIG_ENV = 'OPENCODE_CONFIG_CONTENT';
@@ -64,9 +65,9 @@ export class OpenCodeRuntime implements AgentRuntime {
   }
 
   private buildArgs(input: AgentRunInput): string[] {
-    const args = ['run', '--format', 'json', '--thinking', '--dir', input.workspace];
+    const args = ['run', '--format', 'json', '--thinking'];
     if (input.agent !== undefined) {
-      args.push('--agent', input.agent);
+      args.push('--agent', openCodeAgent(input.agent));
     }
     if (input.model !== undefined) {
       args.push('--model', input.model);
