@@ -49,6 +49,8 @@ import { mapWithConcurrency } from './concurrency.ts';
 import { createTerminalKeeper } from './terminal-keeper.ts';
 import { createRunTrace } from './run-trace.ts';
 import type { RunTrace } from './run-trace.ts';
+import { RunUsageTracker } from './run-usage.ts';
+import type { AgentUsage, UsageTotals } from './run-usage.ts';
 import { createStyler } from '../ux/style.ts';
 import type { Styler } from '../ux/style.ts';
 
@@ -87,6 +89,9 @@ export interface RunSummary {
   readonly pullRequestUrl?: string;
   readonly startedAt: string;
   readonly finishedAt: string;
+  readonly title?: string;
+  readonly usage?: UsageTotals;
+  readonly usageByAgent?: readonly AgentUsage[];
 }
 
 interface ProductionRunOptions {
@@ -631,10 +636,11 @@ interface LoggedSteps {
   readonly constitution: readonly Article[];
   readonly trace: RunTrace;
   readonly log: AgentLogSink;
+  readonly usage: RunUsageTracker;
 }
 
 function loggedSteps(input: LoggedSteps): OrchestratorSteps {
-  const { env, runtime, constitution, trace, log } = input;
+  const { env, runtime, constitution, trace, log, usage } = input;
   return createOpenCodeSteps({
     runtime,
     workspace: env.workspace,
@@ -644,6 +650,7 @@ function loggedSteps(input: LoggedSteps): OrchestratorSteps {
     },
     onActivity: (activity) => {
       trace.activity(activity);
+      usage.onActivity(activity);
     },
     ...agentSettings(env),
   });
@@ -737,6 +744,29 @@ async function recordPreflight(
   });
 }
 
+interface RunContext {
+  readonly runtime: AgentRuntime;
+  readonly constitution: readonly Article[];
+  readonly trace: RunTrace;
+  readonly log: AgentLogSink;
+  readonly usage: RunUsageTracker;
+  readonly steps: OrchestratorSteps;
+}
+
+async function createRunContext(
+  env: RunEnvironment,
+  issue: GitHubIssue,
+  style: Styler,
+): Promise<RunContext> {
+  const runtime = boundedRuntime(env);
+  const constitution = await loadConstitution(env.root, env.out);
+  const trace = startTrace(env, issue, style);
+  const log = new AgentLogSink({ directory: agentLogDir(env.root, issue.number) });
+  const usage = new RunUsageTracker();
+  const steps = loggedSteps({ env, runtime, constitution, trace, log, usage });
+  return { runtime, constitution, trace, log, usage, steps };
+}
+
 export async function runTicket(env: RunEnvironment): Promise<number> {
   const issue = await openIssue(env);
   if (issue === null) {
@@ -747,27 +777,24 @@ export async function runTicket(env: RunEnvironment): Promise<number> {
   if (!(await preflightOk(env, style, invocation))) {
     return 1;
   }
-  const runtime = boundedRuntime(env);
-  const constitution = await loadConstitution(env.root, env.out);
-  const trace = startTrace(env, issue, style);
-  const log = new AgentLogSink({ directory: agentLogDir(env.root, issue.number) });
-  const steps = loggedSteps({ env, runtime, constitution, trace, log });
+  const context = await createRunContext(env, issue, style);
   if (env.dryRun) {
-    return runDryRun(issue, env, steps, trace);
+    return runDryRun(issue, env, context.steps, context.trace);
   }
   const startedAt = new Date().toISOString();
   const orchestrator = buildOrchestrator({
     env,
     issue,
-    runtime,
-    steps,
-    constitution,
-    trace,
-    log,
+    runtime: context.runtime,
+    steps: context.steps,
+    constitution: context.constitution,
+    trace: context.trace,
+    log: context.log,
     invocation,
+    usage: context.usage,
   });
-  const outcome = await tracedRun(orchestrator, trace);
-  await writeSummary(env, issue.number, outcome, startedAt);
+  const outcome = await tracedRun(orchestrator, context.trace);
+  await writeSummary({ env, issue, outcome, startedAt, usage: context.usage });
   cleanUpCycle(env, issue.number, style);
   return report(outcome, env.out);
 }
@@ -781,21 +808,29 @@ function cleanUpCycle(env: RunEnvironment, issueNumber: number, style: Styler): 
   env.out(style.dim(`Cleaned up ${result.removed.length} old run(s): ${cycles}`));
 }
 
-async function writeSummary(
-  env: RunEnvironment,
-  issueNumber: number,
-  outcome: OrchestratorOutcome,
-  startedAt: string,
-): Promise<void> {
+interface SummaryInput {
+  readonly env: RunEnvironment;
+  readonly issue: GitHubIssue;
+  readonly outcome: OrchestratorOutcome;
+  readonly startedAt: string;
+  readonly usage: RunUsageTracker;
+}
+
+async function writeSummary(input: SummaryInput): Promise<void> {
+  const { env, issue, outcome, startedAt, usage } = input;
   const summarize = env.summarize;
   if (summarize === undefined) {
     return;
   }
+  const totals = usage.totals();
   await summarize({
-    issueNumber,
+    issueNumber: issue.number,
     status: outcome.status,
     startedAt,
     finishedAt: new Date().toISOString(),
+    title: issue.title,
+    usage: totals,
+    usageByAgent: usage.byAgent(),
     ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
     ...(outcome.pullRequest !== undefined ? { pullRequestUrl: outcome.pullRequest.url } : {}),
   });
@@ -810,8 +845,9 @@ function buildOrchestrator(input: {
   readonly trace: RunTrace;
   readonly log: AgentLogSink;
   readonly invocation: string;
+  readonly usage: RunUsageTracker;
 }): Orchestrator {
-  const { env, issue, runtime, steps, constitution, trace, log } = input;
+  const { env, issue, runtime, steps, constitution, trace, log, usage } = input;
   return new Orchestrator({
     runId: `run-${issue.number}`,
     issue,
@@ -830,13 +866,20 @@ function buildOrchestrator(input: {
       },
       onActivity: (activity) => {
         trace.activity(activity);
+        usage.onActivity(activity);
       },
       ...agentSettings(env),
     }),
     tests: env.tests,
     git: env.git,
     github: env.github,
-    audit: withTrace(env.audit, input.trace, log, input.invocation),
+    audit: withTrace({
+      audit: env.audit,
+      trace: input.trace,
+      log,
+      invocation: input.invocation,
+      usage,
+    }),
     conventions: withConstitution(env.conventions, constitution),
   });
 }
@@ -936,15 +979,20 @@ async function readIssue(env: RunEnvironment): Promise<GitHubIssue | null> {
   }
 }
 
-function withTrace(
-  audit: AuditLog,
-  trace: RunTrace,
-  log: AgentLogSink,
-  invocation: string,
-): AuditLog {
+interface TraceAuditInput {
+  readonly audit: AuditLog;
+  readonly trace: RunTrace;
+  readonly log: AgentLogSink;
+  readonly invocation: string;
+  readonly usage: RunUsageTracker;
+}
+
+function withTrace(input: TraceAuditInput): AuditLog {
+  const { audit, trace, log, invocation, usage } = input;
   return {
     record(payload: AuditEventPayload): Promise<void> {
       followAgent(log, payload);
+      usage.onAuditEvent(payload);
       trace.event(payload);
       return audit.record({ ...payload, invocation });
     },
