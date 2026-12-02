@@ -1,10 +1,26 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OpenCodeRuntime } from '../src/opencode-runtime.ts';
 import type { FakeAgentRecord } from './fake-agent-binary.ts';
 import { installFakeAgent, recordPath } from './fake-agent-binary.ts';
+
+function hasOpencodeBinary(): boolean {
+  const paths = (process.env['PATH'] ?? '').split(delimiter);
+  return paths.some((directory) => {
+    if (directory === '') {
+      return false;
+    }
+    try {
+      accessSync(join(directory, 'opencode'), constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 
 const INPUT = {
   runId: 'RUN-REAL',
@@ -45,6 +61,28 @@ describe('OpenCodeRuntime against a real process', () => {
 
     expect(seen.cwd).toBe(workspace);
   });
+
+  it.skipIf(!hasOpencodeBinary())(
+    'passes only flags and agents that the installed opencode accepts',
+    async () => {
+      const runtime = new OpenCodeRuntime({ timeoutMs: 60_000 });
+      const chunks: string[] = [];
+      await runtime.run({
+        runId: 'RUN-FLAGS',
+        agent: 'developer',
+        model: 'lou/nonexistent-model',
+        instructions: 'never reached',
+        workspace,
+        onOutput: (chunk) => chunks.push(chunk),
+      });
+      const output = chunks.join('');
+
+      expect(output).not.toContain('Unrecognized flag');
+      expect(output).not.toContain('Agent not found');
+      expect(output).toContain('Model unavailable');
+    },
+    60_000,
+  );
 
   it.skipIf(process.env['LOU_REAL_AGENT_TESTS'] !== '1')(
     'makes the real opencode binary work in the workspace it was given',
