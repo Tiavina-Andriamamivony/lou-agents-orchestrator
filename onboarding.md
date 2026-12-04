@@ -90,6 +90,8 @@ structurally unable to open a pull request.
   to the workspace root and classified by the policy engine before it runs.
 - The constitution (`.add/constitution.md`) is read and injected into every agent prompt.
 - The recovery loop now refuses to loop forever (§ `docs/features.md`, records F-01 → F-05).
+- The Lou version has a single source of truth: `apps/cli/package.json` (`0.7.1.0`); the root
+  `package.json` declares no `version`.
 
 **Implemented, not yet trusted**
 
@@ -106,11 +108,10 @@ structurally unable to open a pull request.
 
 **Known defects, open**
 
-| Defect                                                                                                         | Evidence                                 | Status                                      |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------- |
-| Root `package.json` reports `version: 0.1.0` while the shipped CLI reports `0.7.1.0` (`apps/cli/package.json`) | `cat package.json apps/cli/package.json` | Open — two sources of truth for the version |
-| `dev` / `preprod` branches do not exist; only `main` and release tags                                          | `git branch -r`                          | Open — see §8 for the target model          |
-| `ERRORS.md` is git-ignored by design, so bug evidence must be re-stated inside each feature record             | `.gitignore:29`                          | By design — see §11                         |
+| Defect                                                                                             | Evidence        | Status                             |
+| -------------------------------------------------------------------------------------------------- | --------------- | ---------------------------------- |
+| `dev` / `preprod` branches do not exist; only `main` and release tags                              | `git branch -r` | Open — see §8 for the target model |
+| `ERRORS.md` is git-ignored by design, so bug evidence must be re-stated inside each feature record | `.gitignore:29` | By design — see §11                |
 
 ---
 
