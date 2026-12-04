@@ -23,6 +23,7 @@
   <a href="#what-you-need">What you need</a> ·
   <a href="#install">Install</a> ·
   <a href="#your-first-run-step-by-step">First run</a> ·
+  <a href="#watch-your-runs-in-the-terminal">Terminal interface</a> ·
   <a href="#every-command">Every command</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
   <a href="#safety-model">Safety</a> ·
@@ -209,24 +210,94 @@ lou runs
 
 `lou runs --json` prints the same thing as JSON.
 
+### Step 6 — Watch it from the terminal
+
+```bash
+lou
+```
+
+With no argument, Lou opens its terminal interface: a live overview of your runs, a run
+inspector, the logs, the agent roles and the configuration. Nothing is left to guess.
+
+## Watch your runs in the terminal
+
+`lou` without a command opens the terminal interface. It reads the same `.lou/runs/`
+directory the plain commands read, so what you see is what really happened.
+
+```text
+▍ LOU / AGENT ORCHESTRATOR  v0.7.1.0
+  Developer tooling · Terminal-native experience
+
+  PROJECT   /home/you/app
+  ENGINE    ready
+  PROVIDER  opencode
+
+  ▸ OVERVIEW
+
+  Total runs    Running     Success rate    Tokens        Avg duration
+  14            0           86%             412.8k       11m 04s
+
+  ▸ RECENT RUNS
+
+  ▸ #80  PR created    fix(release): one source of truth for the version
+    #78  PR created    feat(cli): a terminal-native TUI for run observability
+    #74  needs human   feat(run): resume a run from its last gate
+```
+
+| Screen            | What it shows                                                   |
+| ----------------- | --------------------------------------------------------------- |
+| **Overview**      | Every run, its state, the token usage and the duration of each. |
+| **Run inspector** | One run in detail: timeline, agents, tool calls, logs, usage.   |
+| **Agents**        | The agent roles and what each one is allowed to do.             |
+| **Configuration** | The runtime, the provider, the model and the paths Lou uses.    |
+
+| Key     | What it does                                                      |
+| ------- | ----------------------------------------------------------------- |
+| `↑` `↓` | Move through the list, or scroll a panel.                         |
+| `Enter` | Open the run under the cursor.                                    |
+| `Tab`   | Switch the inspector panel: timeline, agents, tools, logs, usage. |
+| `/`     | Search the runs by number, title or state.                        |
+| `f`     | Filter the logs by level.                                         |
+| `Esc`   | Go back to the previous screen.                                   |
+| `q`     | Quit.                                                             |
+
+The same screens are one keystroke away from the shell, and they print a static report
+when the output is not a terminal — so they stay usable in a script or in CI:
+
+```bash
+lou inspect 80    # one run, in detail
+lou logs 80       # the logs of one run
+lou agents        # the agent roles
+lou config        # the configuration Lou would use
+```
+
+**The usage numbers are measured, not estimated.** They come from the tokens the runtime
+reported during the run. When a run recorded no usage, the interface says so instead of
+inventing a number.
+
 ## Every command
 
-Lou has exactly six commands, plus help and version. That is the whole surface.
+Lou has exactly eleven commands, plus help and version. That is the whole surface.
 
 ```bash
 lou <command> [options]
 ```
 
-| Command                                 | What it does                                               | Writes to disk?            |
-| --------------------------------------- | ---------------------------------------------------------- | -------------------------- |
-| [`lou doctor`](#lou-doctor)             | Checks that everything needed is installed and configured. | No                         |
-| [`lou init`](#lou-init)                 | Prints a read-only report about your project.              | **No**                     |
-| [`lou constitution`](#lou-constitution) | Shows or creates your project's permanent rules.           | Only with `--init`         |
-| [`lou run`](#lou-run)                   | Drives one or more GitHub issues to a pull request.        | Yes — worktree, branch, PR |
-| [`lou runs`](#lou-runs)                 | Lists finished and in-flight runs.                         | No                         |
-| [`lou upgrade`](#lou-upgrade)           | Updates Lou itself to the latest version.                  | Yes — `~/.lou`             |
-| [`lou --help`](#lou-help)               | Prints the command list.                                   | No                         |
-| [`lou --version`](#lou-help)            | Prints the installed version.                              | No                         |
+| Command                                   | What it does                                               | Writes to disk?            |
+| ----------------------------------------- | ---------------------------------------------------------- | -------------------------- |
+| [`lou`](#watch-your-runs-in-the-terminal) | Opens the terminal interface.                              | No                         |
+| [`lou doctor`](#lou-doctor)               | Checks that everything needed is installed and configured. | No                         |
+| [`lou init`](#lou-init)                   | Prints a read-only report about your project.              | **No**                     |
+| [`lou constitution`](#lou-constitution)   | Shows or creates your project's permanent rules.           | Only with `--init`         |
+| [`lou run`](#lou-run)                     | Drives one or more GitHub issues to a pull request.        | Yes — worktree, branch, PR |
+| [`lou runs`](#lou-runs)                   | Lists finished and in-flight runs.                         | No                         |
+| [`lou inspect`](#lou-inspect)             | Shows one run in detail.                                   | No                         |
+| [`lou logs`](#lou-logs)                   | Shows the logs of one run.                                 | No                         |
+| [`lou agents`](#lou-agents)               | Lists the agent roles.                                     | No                         |
+| [`lou config`](#lou-config)               | Shows the configuration Lou would use.                     | No                         |
+| [`lou upgrade`](#lou-upgrade)             | Updates Lou itself to the latest version.                  | Yes — `~/.lou`             |
+| [`lou --help`](#lou-help)                 | Prints the command list.                                   | No                         |
+| [`lou --version`](#lou-help)              | Prints the installed version.                              | No                         |
 
 ### `lou doctor`
 
@@ -320,6 +391,55 @@ lou runs --json
 | `needs human` | The run stopped at a gate or hit a limit.              |
 | `blocked`     | The reviewer blocked it, or the policy engine refused. |
 | `failed`      | Something went wrong.                                  |
+
+**Exit code:** `0`.
+
+### `lou inspect`
+
+Shows one run in detail: when it started, what each agent did, which tools were called, how
+long it took and how many tokens it used.
+
+```bash
+lou inspect 12
+```
+
+| Field shown | Where it comes from                    |
+| ----------- | -------------------------------------- |
+| State       | the summary file of the run            |
+| Duration    | the timestamps the audit trail stamped |
+| Agents      | the agent events in the audit trail    |
+| Tokens      | the usage the runtime reported         |
+
+**Exit code:** `0` when the run exists, `1` otherwise.
+
+### `lou logs`
+
+Shows the logs of one run — the raw output of the agents, with the secrets already redacted.
+
+```bash
+lou logs 12
+```
+
+**Exit code:** `0` when the run exists, `1` otherwise.
+
+### `lou agents`
+
+Lists the agent roles and what each one is allowed to do.
+
+```bash
+lou agents
+```
+
+**Exit code:** `0`.
+
+### `lou config`
+
+Shows the configuration Lou would use: the runtime, the provider, the model, and the paths it
+reads and writes.
+
+```bash
+lou config
+```
 
 **Exit code:** `0`.
 
@@ -653,14 +773,23 @@ human approval gates, the audit trail, the policy gate and workspace confinement
 command Lou spawns, and the fact that Lou runs the test command itself instead of trusting
 the agent's word.
 
-**Never validated at scale** — no real agent run has completed in a development environment.
-Agent output parsing (`CHANGED:`, `SUMMARY:`, `VERDICT:`) has only ever been fed the exact
-format the parser expects. The Claude Code runtime's own verdict is parsed and enforced, but
-the only real `claude` calls captured returned `401 authentication_failed`
-(`apiKeySource: none`), so their event streams ended in an aborted envelope rather than a
-verdict. The realtime envelope itself was read off a real run: `--output-format stream-json`
-emits JSON Lines and closes with a `type: "result"` object carrying `is_error`,
-`total_cost_usd` and `usage`, and it refuses to start without `--verbose`.
+**Proven in a real run** — on 4 December 2026, `lou run 80` drove issue #80 from the ticket
+to a pull request (#91) against this repository, with the OpenCode runtime and a real model:
+plan approved by a human, tests written first and seen failing, the implementation, Lou
+running the test command itself, a reviewer returning `APPROVED`, a second human approval,
+then the commit, the push and the pull request. The audit trail of that run is in
+`.lou/runs/run-80.jsonl`, and the usage it reports — 2 522 input tokens, 552 output tokens,
+broken down per agent — was measured by the runtime, not estimated.
+
+**Never validated at scale** — that is one run, on one machine, with one runtime and one
+model. Agent output parsing (`CHANGED:`, `SUMMARY:`, `VERDICT:`) has mostly been fed the
+exact format the parser expects, even in that run. The Claude Code runtime's own verdict is
+parsed and enforced, but the only real `claude` calls captured returned
+`401 authentication_failed` (`apiKeySource: none`), so their event streams ended in an
+aborted envelope rather than a verdict. The realtime envelope itself was read off a real run:
+`--output-format stream-json` emits JSON Lines and closes with a `type: "result"` object
+carrying `is_error`, `total_cost_usd` and `usage`, and it refuses to start without
+`--verbose`.
 
 ## Roadmap
 
@@ -681,6 +810,7 @@ French) — the design contract this repository implements.
 lou-agents-orchestrator/
 ├── apps/
 │   └── cli/                      # the `lou` command: doctor, init, run, runs, constitution, upgrade
+│       ├── src/tui/              # the terminal interface: overview, run inspector, logs, agents, config
 │       └── install/              # one-line installers + smoke test
 ├── packages/
 │   ├── core/
