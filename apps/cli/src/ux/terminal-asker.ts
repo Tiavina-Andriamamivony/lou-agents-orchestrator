@@ -1,5 +1,4 @@
-import { createInterface } from 'node:readline';
-import type { Interface } from 'node:readline';
+const MAX_QUEUED_LINES = 32;
 
 interface TerminalAskerOptions {
   readonly input?: NodeJS.ReadableStream;
@@ -19,22 +18,24 @@ export function closeSharedAsker(): void {
 }
 
 export class TerminalAsker {
+  private readonly input: NodeJS.ReadableStream;
   private readonly output: NodeJS.WritableStream;
-  private readonly readline: Interface;
   private readonly lines: string[] = [];
+  private readonly pending: string[] = [];
   private readonly waiting: ((line: string) => void)[] = [];
+  private buffer = '';
   private ended = false;
 
   constructor(options?: TerminalAskerOptions) {
+    this.input = options?.input ?? process.stdin;
     this.output = options?.output ?? process.stdout;
-    this.readline = createInterface({
-      input: options?.input ?? process.stdin,
-      terminal: false,
+    this.input.on('data', (chunk: Buffer | string) => {
+      this.receive(chunk.toString());
     });
-    this.readline.on('line', (line) => {
-      this.deliver(line);
+    this.input.on('end', () => {
+      this.end();
     });
-    this.readline.on('close', () => {
+    this.input.on('close', () => {
       this.end();
     });
   }
@@ -43,6 +44,7 @@ export class TerminalAsker {
     this.output.write(question);
     const ready = this.lines.shift();
     if (ready !== undefined) {
+      this.refill();
       return Promise.resolve(ready);
     }
     if (this.ended) {
@@ -54,16 +56,49 @@ export class TerminalAsker {
   }
 
   close(): void {
-    this.readline.close();
+    this.input.pause();
+    this.input.removeAllListeners('data');
+    this.input.removeAllListeners('end');
+    this.input.removeAllListeners('close');
   }
 
-  private deliver(line: string): void {
+  private receive(chunk: string): void {
+    this.buffer += chunk;
+    const segments = this.buffer.split('\n');
+    this.buffer = segments.pop() ?? '';
+    this.pending.push(...segments);
+    this.drain();
+  }
+
+  private drain(): void {
+    while (this.pending.length > 0) {
+      const line = this.pending[0] ?? '';
+      if (!this.deliver(line)) {
+        this.input.pause();
+        return;
+      }
+      this.pending.shift();
+    }
+  }
+
+  private deliver(line: string): boolean {
     const waiting = this.waiting.shift();
     if (waiting !== undefined) {
       waiting(line);
-      return;
+      return true;
     }
-    this.lines.push(line);
+    if (this.lines.length < MAX_QUEUED_LINES) {
+      this.lines.push(line);
+      return true;
+    }
+    return false;
+  }
+
+  private refill(): void {
+    this.drain();
+    if (this.pending.length === 0) {
+      this.input.resume();
+    }
   }
 
   private end(): void {
