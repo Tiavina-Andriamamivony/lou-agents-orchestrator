@@ -61,21 +61,25 @@ that cannot be scripted is not the scriptable CLI the product promises.
 
 **Problems encountered**
 
-| Symptom                                                                    | Source                                                                                                                                    | Proof                                                                                                                          | Resolution                                                  |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| The run stopped at the plan gate with `Approve plan? [y/N] ` and no answer | `apps/cli/src/run/run-command.ts` — `terminalQuestion()` built a new readline interface per question and closed it after the first answer | `apps/cli/test/terminal-asker.test.ts` → `keeps the answers that arrived before the questions` fails without the shared reader | One reader for the session; the queued answers are kept     |
-| A piped session answered the first question and refused every later one    | the same `terminalQuestion()` — the first interface drained the whole pipe, the second read the end of the stream                         | `apps/cli/test/terminal-asker.test.ts` → `answers every question of the session`                                               | The lines are queued by the asker and served in order       |
-| A question asked after the input ended waited forever                      | the same `terminalQuestion()` — the promise of `readline.question()` never settles when the stream is closed                              | `apps/cli/test/terminal-asker.test.ts` → `answers with nothing when the input ends`                                            | The asker answers with the empty string when the input ends |
+| Symptom                                                                    | Source                                                                                                                                    | Proof                                                                                                                          | Resolution                                                                                |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| The run stopped at the plan gate with `Approve plan? [y/N] ` and no answer | `apps/cli/src/run/run-command.ts` — `terminalQuestion()` built a new readline interface per question and closed it after the first answer | `apps/cli/test/terminal-asker.test.ts` → `keeps the answers that arrived before the questions` fails without the shared reader | One reader for the session; the queued answers are kept                                   |
+| A piped session answered the first question and refused every later one    | the same `terminalQuestion()` — the first interface drained the whole pipe, the second read the end of the stream                         | `apps/cli/test/terminal-asker.test.ts` → `answers every question of the session`                                               | The lines are queued by the asker and served in order                                     |
+| A question asked after the input ended waited forever                      | the same `terminalQuestion()` — the promise of `readline.question()` never settles when the stream is closed                              | `apps/cli/test/terminal-asker.test.ts` → `answers with nothing when the input ends`                                            | The asker answers with the empty string when the input ends                               |
+| An input that never ends crashed the session                               | `apps/cli/src/ux/terminal-asker.ts` — every line was queued, without a limit                                                              | `apps/cli/test/terminal-asker.test.ts` → `survives an endless input`                                                           | The queue is bounded; the input is paused while it is full and resumed when there is room |
 
 **Proof**
 
 ```
-apps/cli/test/terminal-asker.test.ts   5 tests — one session, many questions, piped input, closed input
+apps/cli/test/terminal-asker.test.ts   7 tests — one session, many questions, piped input, closed input, endless input
 ```
 
 ```text
 $ printf 'y\nn\ny\n' | node --experimental-transform-types ask.ts
 one? two? three? ANSWERS ["y","n","y"]
+
+$ yes y | node --experimental-transform-types ask.ts
+one? two? three? ANSWERS ["y","y","y"]
 ```
 
 **Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The

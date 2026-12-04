@@ -80,4 +80,28 @@ describe('TerminalAsker', () => {
     expect(String(output.read())).toBe('Approve plan? [y/N] ');
     asker.close();
   });
+
+  it('survives an endless input', async () => {
+    const input = new PassThrough();
+    const { asker } = askerWith(input);
+
+    input.write('y\n'.repeat(50_000));
+    await answered(input);
+
+    await expect(asker.ask('one? ')).resolves.toBe('y');
+    await expect(asker.ask('two? ')).resolves.toBe('y');
+    asker.close();
+  });
+
+  it('keeps the first answers of an endless input', async () => {
+    const input = new PassThrough();
+    const { asker } = askerWith(input);
+
+    input.write('first\nsecond\nthird\n');
+    await answered(input);
+
+    await expect(asker.ask('one? ')).resolves.toBe('first');
+    await expect(asker.ask('two? ')).resolves.toBe('second');
+    asker.close();
+  });
 });
