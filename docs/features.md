@@ -8,6 +8,7 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-09](#f-09-a-session-answers-every-question-it-is-asked)           | A session answers every question it is asked           | shipped | `9f8f420`                            |
 | [F-08](#f-08-the-opencode-adapter-speaks-the-language-of-opencode)   | The opencode adapter speaks the language of opencode   | shipped | `4d78d7d`                            |
 | [F-07](#f-07-a-terminal-native-tui-makes-every-run-inspectable)      | A terminal-native TUI makes every run inspectable      | shipped | `6796214`, `d0cce10`                 |
 | [F-06](#f-06-local-launcher-uses-a-runtime-that-can-transform-types) | Local launcher uses a runtime that can transform types | shipped | — (local launcher, outside the repo) |
@@ -16,6 +17,69 @@ A record without a reproducible proof is not a record.
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-09 A session answers every question it is asked
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-09                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `9f8f420` (the fix and its tests)                                                |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** `lou run` could ask one question per session. The human gate — the
+last line of defence of the product — was a single question with a timeout: the first
+answer was read, the reader was destroyed, and every later question came back empty. An
+empty answer is a refusal, so the run stopped at the first gate it could not answer.
+
+**What it does.**
+
+- One reader serves the whole session. Every question the run asks — the clarifications,
+  the plan gate, the publish gate — gets its own answer.
+- The answers that arrived before the question was asked are kept, not dropped. A piped
+  session (`printf 'y\ny\n' | lou run 80`) now answers every gate.
+- When the input ends, the answer is empty: a closed session refuses, it does not hang.
+- The question is written to the output before the answer is read, so the person sees
+  what they are answering.
+
+**Why it matters.** The human gate is not a form to fill once; it is the boundary the
+whole product leans on. A gate that can only be answered once is not a gate, and a CLI
+that cannot be scripted is not the scriptable CLI the product promises.
+
+**How it works.**
+
+1. `apps/cli/src/ux/terminal-asker.ts` — `TerminalAsker` reads the lines of one input
+   with one readline interface, keeps them in a queue, and hands them out one by one.
+   The interface is created in non-terminal mode: the terminal keeps its own echo, and
+   the prompt is written by the asker.
+2. `sharedAsk()` / `closeSharedAsker()` — one asker per CLI session, created on the first
+   question and closed when the command ends.
+3. `apps/cli/src/cli.ts` and `apps/cli/src/run/run-command.ts` — the preflight and the
+   run gates ask through that one asker instead of building their own reader.
+
+**Problems encountered**
+
+| Symptom                                                                    | Source                                                                                                                                    | Proof                                                                                                                          | Resolution                                                  |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| The run stopped at the plan gate with `Approve plan? [y/N] ` and no answer | `apps/cli/src/run/run-command.ts` — `terminalQuestion()` built a new readline interface per question and closed it after the first answer | `apps/cli/test/terminal-asker.test.ts` → `keeps the answers that arrived before the questions` fails without the shared reader | One reader for the session; the queued answers are kept     |
+| A piped session answered the first question and refused every later one    | the same `terminalQuestion()` — the first interface drained the whole pipe, the second read the end of the stream                         | `apps/cli/test/terminal-asker.test.ts` → `answers every question of the session`                                               | The lines are queued by the asker and served in order       |
+| A question asked after the input ended waited forever                      | the same `terminalQuestion()` — the promise of `readline.question()` never settles when the stream is closed                              | `apps/cli/test/terminal-asker.test.ts` → `answers with nothing when the input ends`                                            | The asker answers with the empty string when the input ends |
+
+**Proof**
+
+```
+apps/cli/test/terminal-asker.test.ts   5 tests — one session, many questions, piped input, closed input
+```
+
+```text
+$ printf 'y\nn\ny\n' | node --experimental-transform-types ask.ts
+one? two? three? ANSWERS ["y","n","y"]
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 
