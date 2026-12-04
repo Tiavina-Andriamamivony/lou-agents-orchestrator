@@ -442,7 +442,7 @@ function writeUpdateCheck(prefix: string, timestamp: number): void {
 
 function readVersion(): string {
   const packageJson = JSON.parse(
-    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
   ) as { readonly version?: string };
   return packageJson.version ?? '0.0.0';
 }

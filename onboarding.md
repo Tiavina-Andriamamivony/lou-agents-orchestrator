@@ -82,6 +82,9 @@ work is recorded feature by feature in [`docs/features.md`](docs/features.md).
 Do not infer capability from a green test suite. It has stayed green while the CLI was
 structurally unable to open a pull request.
 
+**Current release:** `0.7.1.0`, declared once in the repository `package.json` and read by
+`lou --version`.
+
 **Proven end to end**
 
 - Issue → pull request against a real repository, with the real git adapter, a real audit
@@ -106,11 +109,10 @@ structurally unable to open a pull request.
 
 **Known defects, open**
 
-| Defect                                                                                                         | Evidence                                 | Status                                      |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------- |
-| Root `package.json` reports `version: 0.1.0` while the shipped CLI reports `0.7.1.0` (`apps/cli/package.json`) | `cat package.json apps/cli/package.json` | Open — two sources of truth for the version |
-| `dev` / `preprod` branches do not exist; only `main` and release tags                                          | `git branch -r`                          | Open — see §8 for the target model          |
-| `ERRORS.md` is git-ignored by design, so bug evidence must be re-stated inside each feature record             | `.gitignore:29`                          | By design — see §11                         |
+| Defect                                                                                             | Evidence        | Status                             |
+| -------------------------------------------------------------------------------------------------- | --------------- | ---------------------------------- |
+| `dev` / `preprod` branches do not exist; only `main` and release tags                              | `git branch -r` | Open — see §8 for the target model |
+| `ERRORS.md` is git-ignored by design, so bug evidence must be re-stated inside each feature record | `.gitignore:29` | By design — see §11                |
 
 ---
 
