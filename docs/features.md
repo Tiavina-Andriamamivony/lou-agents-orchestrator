@@ -8,6 +8,8 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-11](#f-11-a-ticket-carries-itself-to-a-pull-request)              | A ticket carries itself to a pull request              | shipped | `c688ee1`, `5f613b1`                 |
+| [F-10](#f-10-lou-states-its-version-once)                            | Lou states its version once                            | shipped | `c688ee1`                            |
 | [F-09](#f-09-a-session-answers-every-question-it-is-asked)           | A session answers every question it is asked           | shipped | `9f8f420`                            |
 | [F-08](#f-08-the-opencode-adapter-speaks-the-language-of-opencode)   | The opencode adapter speaks the language of opencode   | shipped | `4d78d7d`                            |
 | [F-07](#f-07-a-terminal-native-tui-makes-every-run-inspectable)      | A terminal-native TUI makes every run inspectable      | shipped | `6796214`, `d0cce10`                 |
@@ -17,6 +19,260 @@ A record without a reproducible proof is not a record.
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-11 A ticket carries itself to a pull request
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-11                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `c688ee1` (the work Lou delivered), `5f613b1` (the fix the proof forced)         |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** Until 4 December 2026, the product had never carried a ticket to a
+pull request on its own. Every guarantee — the state machine, the two human gates, the
+audit trail, the reviewer, the sandbox, the policy engine — had only ever been exercised
+against fakes. On that day, `lou run 80` did the whole thing for real: it read a GitHub
+issue, planned it, waited for a human, wrote the tests first, implemented the fix, ran the
+test command itself, asked a reviewer, waited for a human again, committed, pushed and
+opened pull request #91.
+
+**What it does.**
+
+- Nothing new. This record is the proof that the machinery already built does what it
+  claims. The only code change it forced is the one in the "problems encountered" table
+  below.
+- The run is reproducible: the ticket, the model, the command and the evidence are all
+  written down here.
+
+**Why it matters.** A green test suite is not evidence. The suite was green while `lou run`
+was structurally unable to open a pull request, because every test injected a fake git
+adapter. The product promise — "opencode executes, Lou orchestrates" — is a promise about
+what happens when a real agent is let loose on a real ticket, with a real human at the
+gates. Until that happens, the promise is a hypothesis.
+
+**How it works.**
+
+1. `lou run 80 --model opencode/deepseek-v4.1-flash-free` — the free model was used
+   because the default one is out of credits (`provider.quota`).
+2. The planner read the issue and wrote the plan; the first human gate approved it.
+3. The test designer wrote the acceptance cases; the test writer wrote
+   `apps/cli/test/version.test.ts`, which failed before the fix.
+4. The developer removed the duplicated version; Lou ran the project test command itself
+   and got a green verdict.
+5. The reviewer read the diff and returned `APPROVED`; the second human gate approved the
+   pull request.
+6. The git adapter committed, pushed and the GitHub adapter opened #91.
+
+**Problems encountered**
+
+| Symptom                                                                         | Source                                                                                                  | Proof                                                                             | Resolution                                                                                    |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| The preflight refused to start: `Test verification — the test command exited 1` | `apps/cli/test/performance.test.ts` — absolute budgets (600 µs, 150 µs, 60 µs, 30 µs) on a busy machine | `apps/cli/test/performance.test.ts` → `gives a slower machine a bigger budget`    | The budgets follow the speed of the machine, measured next to the code under test (`5f613b1`) |
+| The integration tests timed out at the 5 s default while the machine was busy   | `apps/cli/test/run-wiring.test.ts` — 28 tests that spawn real git processes                             | the same suite, green on a quiet machine, red under load                          | One suite-level timeout that fits what the suite does                                         |
+| The first attempt created the pull request and was killed one second later      | the harness timeout of the shell that ran it                                                            | the pull request existed, the audit trail had no `pr_created` and no summary file | The run was repeated from a clean tree; the evidence below is the complete one                |
+| A strong local model spent 30 minutes in the planner and returned no plan       | the planner prompt and the model                                                                        | `Run failed: planner output must contain PLAN_TITLE: <value>` after 30 minutes    | The free model planned in 33 seconds                                                          |
+| The pull request body did not close the ticket                                  | the body template of the pull request                                                                   | the pull request body names the ticket but has no `Closes #80`                    | The ticket was closed by hand; the template still has to be fixed                             |
+
+**Proof**
+
+```
+.lou/runs/run-80.jsonl        176 events — the whole history of the ticket, append-only
+.lou/runs/run-80.summary.json status pr-created, 2 522 input tokens, 552 output tokens
+```
+
+```text
+$ tail -5 .lou/runs/run-80.jsonl
+2026-12-04T15:21:37 review_finished  success
+2026-12-04T15:21:37 human_approval  human
+2026-12-04T15:21:45 git_commit
+2026-12-04T15:21:49 git_push
+2026-12-04T15:21:53 pr_created
+```
+
+```text
+$ lou inspect 80
+▍ LOU / RUNS / run-80
+  fix(release): the version of Lou is defined twice and the two values disagree
+
+  ✓ SUCCESS   ·   15m 17s   ·   5 agents   ·   3.1k tokens
+```
+
+The pull request: <https://github.com/Tiavina-Andriamamivony/lou-agents-orchestrator/pull/91>
+— opened by Lou, four files changed, a conventional commit
+(`fix(release): read the Lou version from one manifest`), the review verdict recorded in
+the body, and the ticket closed.
+
+**What this does not prove.** One run, on one machine, with one runtime and one model. The
+agent output parsing (`CHANGED:`, `SUMMARY:`, `VERDICT:`) still mostly sees the format it
+expects. The Claude Code runtime has still never completed a real call. The pipeline has
+not been run on more than one ticket at a time, and no cost budget has ever been reached
+on purpose.
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
+
+---
+
+## F-10 Lou states its version once
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-10                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `c688ee1` (the fix and its test)                                                 |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** The version of Lou was written in two places, and the two places
+disagreed. The root manifest said `0.1.0`; the manifest of the package that actually ships
+the binary said `0.7.1.0`. `lou --version` printed the second one, so the first was a lie
+nobody ever saw reported — and any release automation reading the root manifest would have
+published the wrong number.
+
+**What it does.**
+
+- The root `package.json` declares no version at all. One source of truth is left:
+  `apps/cli/package.json`, the manifest of the package that ships the `lou` binary.
+- `lou --version` reads that manifest and prints its value.
+- A named test — `apps/cli/test/version.test.ts` — fails if the duplication comes back. It
+  asserts that the root manifest declares no `version`, that `lou --version` prints the
+  manifest value, and that the README and the onboarding document quote it.
+
+**Why it matters.** Two sources of truth for one fact is a bug that no reader can see and
+every release can ship. The number a reader of the repository sees first was the wrong one.
+
+**How it works.**
+
+1. `package.json` — the root manifest loses its `version` field. It is a private workspace
+   manifest; nothing publishes it.
+2. `apps/cli/src/cli.ts` — `readVersion()` already read `apps/cli/package.json`, through
+   `new URL('../package.json', import.meta.url)`. It did not change.
+3. `apps/cli/test/version.test.ts` — the guard: it reads both manifests, runs `lou
+--version` through `runCli()`, and checks the two documents.
+4. `README.md` and `onboarding.md` — the version they quote is now the version that is
+   shipped.
+
+**Problems encountered**
+
+| Symptom                                                                                                                            | Source                                                                      | Proof                                                          | Resolution                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------ |
+| The agent added the row of its own record to the register and never wrote the record, and the edit stayed outside the pull request | the developer agent edited `docs/features.md` after staging the other files | pull request #91 contains four files and no record             | The record was completed by hand and shipped with F-11 |
+| The bug was invisible to the suite                                                                                                 | nothing asserted that the two manifests agreed                              | `apps/cli/test/version.test.ts` fails on the old root manifest | The test is the proof and the guard                    |
+
+**Proof**
+
+```
+apps/cli/test/version.test.ts   1 test — one source of truth for the version
+```
+
+```text
+$ lou --version
+lou 0.7.1.0
+
+$ cat package.json | grep version
+(no output)
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
+
+---
+
+## F-10 Lou states its version once
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-10                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `c688ee1` (the fix and its tests)                                                |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** Two files in the repository claimed to hold Lou's version and they
+disagreed. The file at the top said `0.1.0`; the file of the package that actually ships the
+`lou` command said `0.7.1.0`. A reader opening the repository saw a number that no user of
+Lou could ever obtain. Now one file says it: the manifest of the package that ships the
+command.
+
+**What it does.**
+
+- The root `package.json` no longer declares a `version`. The root is a private workspace
+  root; it has no release of its own to number.
+- `apps/cli/package.json` — the package that ships the `lou` binary — is the only file where
+  the version is written: `0.7.1.0`.
+- `lou --version` prints exactly that value. The reading path did not change; what changed is
+  that no other file contradicts it any more.
+- A test watches the duplication. If a second `version` comes back, or if the documentation
+  drifts to another number, the suite fails.
+- The README and the onboarding document state the real version, and the onboarding no longer
+  lists the contradiction among the open defects.
+
+**Why it matters.** Release automation reads the root manifest. It published `0.1.0` — a
+version nobody could install. The test suite stayed green over it, because nothing asserted
+that the two files agreed; the duplication was invisible until a human read both. The number
+of the product is a promise, and it is now written once, in the place the shipped binary reads
+it.
+
+**How it works.**
+
+1. `apps/cli/package.json` holds `"version": "0.7.1.0"`. It is the manifest of the package
+   that installs the `lou` binary, so it is the manifest that travels with the binary: the
+   installer extracts the whole repository archive, and the launcher runs
+   `apps/cli/src/cli.ts` out of it.
+2. `package.json` (repository root) declares no `version` at all — the root is private and is
+   never published, so it has no version of its own to declare.
+3. `readVersion()` in `apps/cli/src/cli.ts` reads `new URL('../package.json', import.meta.url)`
+   — the CLI manifest, next to the source it is read from. It prints that value, or `0.0.0` if
+   the manifest ever loses it.
+4. `apps/cli/test/version.test.ts` asserts the whole chain: the root manifest has no
+   `version`, the CLI manifest has one, `lou --version` prints exactly that value, and the
+   README and the onboarding document quote it.
+5. `onboarding.md` §3 states the single source, and the open-defect table drops the row that
+   described the contradiction.
+
+**Problems encountered**
+
+| Symptom                                                                                                                                                                            | Source                                                                                                        | Proof                                                                                                                                                                                                                                                   | Resolution                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `package.json` says `"version": "0.1.0"`, `apps/cli/package.json` says `"version": "0.7.1.0"`; release automation reading the root manifest publishes a version nobody can install | `package.json:3` and `apps/cli/package.json:3` before `c688ee1`; the defect was listed in `onboarding.md:111` | `apps/cli/test/version.test.ts` → `version > keeps a single source of truth for the Lou version` — with `"version": "0.1.0"` put back in the root manifest: `AssertionError: expected { …(10) } to not have property "version"` / `+ Received: "0.1.0"` | The root manifest declares no version; `apps/cli/package.json` is the only place the number is written |
+| The README quoted `0.7.0.0` — four times — while the binary printed `0.7.1.0`                                                                                                      | `README.md:113`, `README.md:121`, `README.md:332`, `README.md:347` before `c688ee1`                           | the same test — `expect(readme).toContain(String(cliManifest.version))`: `AssertionError: expected '<p align="center">\n  <img src="publi…' to contain '0.7.1.0'`                                                                                       | The four references quote `0.7.1.0`, the version the binary prints                                     |
+| The onboarding document still listed the contradiction among the open defects, so the next agent read a defect that no longer exists                                               | `onboarding.md:111` — the row "Root `package.json` reports `version: 0.1.0` …"                                | `grep -n '0.1.0' onboarding.md` returned `111:…` before `c688ee1` and returns nothing after it                                                                                                                                                          | The row is gone; §3 states the single source of truth                                                  |
+
+**Proof**
+
+```
+apps/cli/test/version.test.ts   1 test — version > keeps a single source of truth for the Lou version
+```
+
+```text
+$ pnpm --filter @lou/cli exec vitest run test/version.test.ts
+✓ test/version.test.ts (1 test)
+
+$ node --no-warnings --experimental-transform-types apps/cli/src/cli.ts --version
+lou 0.7.1.0
+
+$ grep '"version"' package.json apps/cli/package.json
+apps/cli/package.json:3:  "version": "0.7.1.0",
+```
+
+The same test fails the moment either half of the duplication comes back:
+
+```text
+$ # duplication back: put "version": "0.1.0" back in the root manifest
+$ pnpm --filter @lou/cli exec vitest run test/version.test.ts
+FAIL  test/version.test.ts > version > keeps a single source of truth for the Lou version
+AssertionError: expected { …(10) } to not have property "version"
++ Received: "0.1.0"
+
+$ # documentation back: put "0.7.0.0" back in the README
+$ pnpm --filter @lou/cli exec vitest run test/version.test.ts
+FAIL  test/version.test.ts > version > keeps a single source of truth for the Lou version
+AssertionError: expected '<p align="center">\n  <img src="publi…' to contain '0.7.1.0'
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 
