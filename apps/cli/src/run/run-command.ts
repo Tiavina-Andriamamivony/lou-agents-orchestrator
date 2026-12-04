@@ -36,8 +36,8 @@ import type { TestRunner } from '@lou/test-runner';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline/promises';
 import { createOpenCodeSteps } from './opencode-steps.ts';
+import { sharedAsk } from '../ux/terminal-asker.ts';
 import { createRealDoctorProbes } from '../doctor/real-probes.ts';
 import type { DoctorProbes } from '../doctor/doctor-command.ts';
 import { RedactingAuditLog } from './redacting-audit-log.ts';
@@ -594,7 +594,7 @@ export function buildRunEnvironment(request: RunTicketRequest): RunEnvironment {
       wiring.preflightVerifier ??
       new NodeTestRunner({ runner: createSandboxedRunner(options.cwd, TESTS_ROLE) }),
     conventions: 'conventional commits',
-    ask: wiring.ask ?? terminalQuestion,
+    ask: wiring.ask ?? sharedAsk,
     out: (line) => {
       options.out(many ? `[#${issueNumber}] ${line}` : line);
     },
@@ -1033,11 +1033,4 @@ function errorMessage(error: unknown): string {
     return error.message;
   }
   return 'unknown error';
-}
-
-async function terminalQuestion(question: string): Promise<string> {
-  const readline = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await readline.question(question);
-  readline.close();
-  return answer;
 }

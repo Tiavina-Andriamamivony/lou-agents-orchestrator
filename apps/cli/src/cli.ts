@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { createNodeProjectReader } from './init/project-reader.ts';
 import type { ProjectReader } from './init/project-reader.ts';
@@ -16,6 +15,7 @@ import { ensureOpenCode } from './ux/preflight.ts';
 import type { EnsureOpenCodeOptions } from './ux/preflight.ts';
 import { createStyler } from './ux/style.ts';
 import type { Styler } from './ux/style.ts';
+import { closeSharedAsker, sharedAsk } from './ux/terminal-asker.ts';
 import { createGhLatestFetcher } from './upgrade/latest-release.ts';
 import { LOU_REPO } from './upgrade/latest-release.ts';
 import { detectInstall } from './upgrade/install-detection.ts';
@@ -277,7 +277,7 @@ async function requireOpenCode(env: CliEnv): Promise<boolean> {
 function preflightOptions(env: CliEnv): EnsureOpenCodeOptions {
   return {
     installer: env.openCodeInstaller ?? createLocalOpenCodeInstaller(),
-    ask: env.ask ?? terminalQuestion,
+    ask: env.ask ?? sharedAsk,
     interactive: resolveInteractive(env),
     out: env.out,
     style: resolveStyler(env),
@@ -356,8 +356,11 @@ export function main(argv?: readonly string[]): Promise<number> {
     style: createStyler(process.stdout.isTTY),
     upgrade: defaultUpgradeDependencies(),
     upgradeNotice: createUpgradeNotice(),
+    ask: sharedAsk,
     out: (line: string) => process.stdout.write(`${line}\n`),
     err: (line: string) => process.stderr.write(`${line}\n`),
+  }).finally(() => {
+    closeSharedAsker();
   });
 }
 
@@ -376,16 +379,6 @@ function errorMessage(error: unknown): string {
     return error.message;
   }
   return 'unknown error';
-}
-
-function terminalQuestion(question: string): Promise<string> {
-  const readline = createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((resolve) => {
-    readline.question(question, (answer) => {
-      readline.close();
-      resolve(answer);
-    });
-  });
 }
 
 function resolveStyler(env: CliEnv): Styler {
