@@ -2,11 +2,13 @@ import type { ApprovalDecision, ApprovalRequest, HumanKeeper } from '@lou/orches
 import type { Styler } from '../ux/style.ts';
 import { createStyler } from '../ux/style.ts';
 import { gateLines } from './trace-render.ts';
+import type { TestBaseline } from './run-preflight.ts';
 
 interface TerminalKeeperOptions {
   readonly ask: (question: string) => Promise<string>;
   readonly out: (line: string) => void;
   readonly style?: Styler;
+  readonly baseline?: TestBaseline;
 }
 
 export function createTerminalKeeper(options: TerminalKeeperOptions): HumanKeeper {
@@ -23,7 +25,7 @@ export function createTerminalKeeper(options: TerminalKeeperOptions): HumanKeepe
       for (const line of gateLines({
         kind: request.kind,
         subject: request.subject,
-        details: request.details,
+        details: detailsWithBaseline(request.details, options.baseline),
         style,
       })) {
         options.out(line);
@@ -32,6 +34,18 @@ export function createTerminalKeeper(options: TerminalKeeperOptions): HumanKeepe
       return { approved: isApproval(answer) };
     },
   };
+}
+
+function detailsWithBaseline(details: string, baseline: TestBaseline | undefined): string {
+  if (baseline === undefined) {
+    return details;
+  }
+  return [
+    details,
+    '',
+    `The project tests are not green yet: ${baseline.command} — ${baseline.reason}`,
+    'Lou sets the harness up and brings the suite to green as part of this run.',
+  ].join('\n');
 }
 
 function isApproval(answer: string): boolean {

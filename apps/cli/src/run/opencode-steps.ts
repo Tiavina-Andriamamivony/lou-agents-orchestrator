@@ -8,6 +8,8 @@ import type {
   UnderstandInput,
   Understanding,
 } from '@lou/orchestrator';
+import { baselineSection } from './baseline-prompt.ts';
+import type { TestBaseline } from './run-preflight.ts';
 
 interface OpenCodeStepsOptions {
   readonly runtime: AgentRuntime;
@@ -16,6 +18,7 @@ interface OpenCodeStepsOptions {
   readonly modelsByAgent?: Readonly<Record<string, string>>;
   readonly mcp?: Readonly<Record<string, string>>;
   readonly constitution?: string;
+  readonly baseline?: TestBaseline;
   readonly onOutput?: OutputHandler;
   readonly onActivity?: ActivityHandler;
 }
@@ -83,15 +86,17 @@ function changedPaths(stdout: string): readonly string[] {
 export function createOpenCodeSteps(options: OpenCodeStepsOptions): OrchestratorSteps {
   const { runtime, workspace, model, modelsByAgent, mcp, onOutput, onActivity } = options;
   const constitution = options.constitution ?? '';
+  const baseline = options.baseline;
   const modelFor = (agent: string): string | undefined => modelsByAgent?.[agent] ?? model;
   return {
     understand: (input) =>
-      understand(
+      understand({
         runtime,
         input,
         constitution,
-        settingsFor(modelFor('planner'), mcp, onOutput, onActivity),
-      ),
+        ...(baseline === undefined ? {} : { baseline }),
+        settings: settingsFor(modelFor('planner'), mcp, onOutput, onActivity),
+      }),
     designTests: (plan) =>
       designTests({
         runtime,
@@ -108,6 +113,7 @@ export function createOpenCodeSteps(options: OpenCodeStepsOptions): Orchestrator
         agent: 'test-writer',
         prompt: buildWriteTestsPrompt,
         constitution,
+        ...(baseline === undefined ? {} : { baseline }),
         ...(testPlan === '' ? {} : { testPlan }),
         settings: settingsFor(modelFor('test-writer'), mcp, onOutput, onActivity),
       }),
@@ -120,6 +126,7 @@ export function createOpenCodeSteps(options: OpenCodeStepsOptions): Orchestrator
         prompt: buildImplementPrompt,
         promptInput: input,
         constitution,
+        ...(baseline === undefined ? {} : { baseline }),
         settings: settingsFor(modelFor('developer'), mcp, onOutput, onActivity),
       }),
   };
@@ -139,20 +146,29 @@ function settingsFor(
   };
 }
 
-async function understand(
-  runtime: AgentRuntime,
-  input: UnderstandInput,
-  constitution: string,
-  settings: RunSettings,
-): Promise<Understanding> {
-  const result = await runtime.run({
-    runId: input.runId,
+async function understand(options: {
+  readonly runtime: AgentRuntime;
+  readonly input: UnderstandInput;
+  readonly constitution: string;
+  readonly baseline?: TestBaseline;
+  readonly settings: RunSettings;
+}): Promise<Understanding> {
+  const result = await options.runtime.run({
+    runId: options.input.runId,
     agent: 'planner',
-    instructions: buildUnderstandPrompt(input, constitution),
-    workspace: input.workspace,
-    ...withSettings(settings),
+    instructions: buildUnderstandPrompt(options.input, options.constitution, options.baseline),
+    workspace: options.input.workspace,
+    ...withSettings(options.settings),
   });
   return parseUnderstanding(result.stdout);
+}
+
+interface PromptInput {
+  readonly plan: PlanDraft;
+  readonly constitution: string;
+  readonly testPlan?: string;
+  readonly implementation?: ImplementInput;
+  readonly baseline?: TestBaseline;
 }
 
 async function changeNote(options: {
@@ -164,13 +180,20 @@ async function changeNote(options: {
   readonly testPlan?: string;
   readonly promptInput?: ImplementInput;
   readonly constitution: string;
+  readonly baseline?: TestBaseline;
   readonly settings: RunSettings;
 }): Promise<ChangeNote> {
   const { runtime, workspace, plan, agent, prompt, constitution, settings } = options;
   const result = await runtime.run({
     runId: runIdFor(agent, plan),
     agent,
-    instructions: prompt(plan, constitution, options.testPlan, options.promptInput),
+    instructions: prompt({
+      plan,
+      constitution,
+      ...(options.testPlan === undefined ? {} : { testPlan: options.testPlan }),
+      ...(options.promptInput === undefined ? {} : { implementation: options.promptInput }),
+      ...(options.baseline === undefined ? {} : { baseline: options.baseline }),
+    }),
     workspace,
     ...withSettings(settings),
   });
@@ -234,7 +257,11 @@ function implementationSection(implementation: ImplementInput | undefined): read
   ];
 }
 
-function buildUnderstandPrompt(input: UnderstandInput, constitution: string): string {
+function buildUnderstandPrompt(
+  input: UnderstandInput,
+  constitution: string,
+  baseline?: TestBaseline,
+): string {
   const description = input.issue.body.length > 0 ? input.issue.body : '(no description)';
   const feedback =
     input.feedback.length > 0 ? input.feedback.map((entry) => `- ${entry}`).join('\n') : '(none)';
@@ -247,6 +274,7 @@ function buildUnderstandPrompt(input: UnderstandInput, constitution: string): st
     'Feedback from the human:',
     feedback,
     '',
+    ...baselineSection(baseline, 'planner'),
     ...constitutionSection(constitution),
     'Reply exactly with:',
     'SUMMARY: <one line>',
@@ -271,7 +299,8 @@ function buildDesignTestsPrompt(plan: PlanDraft, constitution: string): string {
   ].join('\n');
 }
 
-function buildWriteTestsPrompt(plan: PlanDraft, constitution: string, testPlan?: string): string {
+function buildWriteTestsPrompt(input: PromptInput): string {
+  const { plan, constitution, testPlan, baseline } = input;
   return [
     'You are the Lou test writer. Write the tests described by the test plan.',
     '',
@@ -281,6 +310,7 @@ function buildWriteTestsPrompt(plan: PlanDraft, constitution: string, testPlan?:
     ...testPlanSection(testPlan),
     ...constitutionSection(constitution),
     ...harnessSection(),
+    ...baselineSection(baseline, 'test-writer'),
     'Reply exactly with:',
     'CHANGED: <changed file path>',
     'SUMMARY: <one line>',
@@ -294,17 +324,13 @@ function testPlanSection(testPlan: string | undefined): readonly string[] {
   return ['Acceptance tests to cover:', testPlan, ''];
 }
 
-type PromptBuilder = (
-  plan: PlanDraft,
-  constitution: string,
-  testPlan?: string,
-  implementation?: ImplementInput,
-) => string;
+type PromptBuilder = (input: PromptInput) => string;
 
 function harnessSection(): readonly string[] {
   return [
     'If the project has no test harness yet, set one up before writing tests:',
-    '- pick the runner that matches the stack in package.json',
+    '- look at the project: its languages, its build files, its package manager',
+    '- pick the runner that matches that stack',
     '- add it as a dev dependency',
     '- add a "test" script that runs it once and exits non-zero on failure',
     '- add the config file if the runner needs one',
@@ -313,12 +339,8 @@ function harnessSection(): readonly string[] {
   ];
 }
 
-function buildImplementPrompt(
-  plan: PlanDraft,
-  constitution: string,
-  _testPlan?: string,
-  implementation?: ImplementInput,
-): string {
+function buildImplementPrompt(input: PromptInput): string {
+  const { plan, constitution, implementation, baseline } = input;
   return [
     'You are the Lou developer. Implement each planned step, respecting the plan.',
     '',
@@ -327,6 +349,7 @@ function buildImplementPrompt(
     '',
     ...implementationSection(implementation),
     ...constitutionSection(constitution),
+    ...baselineSection(baseline, 'developer'),
     'Reply exactly with:',
     'CHANGED: <changed file path>',
     'SUMMARY: <one line>',
