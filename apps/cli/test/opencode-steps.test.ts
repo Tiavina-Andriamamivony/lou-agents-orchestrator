@@ -49,6 +49,13 @@ function understandInput(): UnderstandInput {
   return { runId: 'run-1', issue: ISSUE, workspace: '/work', feedback: ['make it secure'] };
 }
 
+const BASELINE = {
+  command: 'pnpm test',
+  exitCode: 1,
+  reason: 'the test command exited 1',
+  output: 'FAIL test/a.spec.ts',
+};
+
 describe('createOpenCodeSteps', () => {
   it('parses the planner output into an understanding', async () => {
     const runtime = createFakeRuntime([resultFor(UNDERSTAND_STDOUT)]);
@@ -130,6 +137,42 @@ describe('createOpenCodeSteps', () => {
     await steps.writeTests(PLAN, '');
 
     expect(runtime.runs[0]?.instructions).toContain('add a "test" script');
+  });
+
+  it('tells the planner that the setup of the tests belongs in the plan', async () => {
+    const runtime = createFakeRuntime([resultFor(UNDERSTAND_STDOUT)]);
+    const steps = createOpenCodeSteps({ runtime, workspace: '/work', baseline: BASELINE });
+
+    await steps.understand(understandInput());
+
+    const instructions = runtime.runs[0]?.instructions ?? '';
+    expect(instructions).toContain('pnpm test');
+    expect(instructions).toContain('the test command exited 1');
+    expect(instructions).toContain('FAIL test/a.spec.ts');
+  });
+
+  it('tells the test writer what the failing test command said', async () => {
+    const runtime = createFakeRuntime([resultFor('CHANGED: test/reset.spec.ts\nSUMMARY: ok')]);
+    const steps = createOpenCodeSteps({ runtime, workspace: '/work', baseline: BASELINE });
+
+    await steps.writeTests(PLAN, '');
+
+    const instructions = runtime.runs[0]?.instructions ?? '';
+    expect(instructions).toContain('pnpm test');
+    expect(instructions).toContain('the test command exited 1');
+    expect(instructions).toContain('Set the test harness up');
+  });
+
+  it('tells the developer that the suite has to end up green', async () => {
+    const runtime = createFakeRuntime([resultFor('CHANGED: src/reset.ts\nSUMMARY: ok')]);
+    const steps = createOpenCodeSteps({ runtime, workspace: '/work', baseline: BASELINE });
+
+    await steps.implement(firstAttempt());
+
+    const instructions = runtime.runs[0]?.instructions ?? '';
+    expect(instructions).toContain('pnpm test');
+    expect(instructions).toContain('the test command exited 1');
+    expect(instructions).toContain('The suite must be green when you are done');
   });
 
   it('drops a CHANGED line that is a placeholder rather than a path', async () => {

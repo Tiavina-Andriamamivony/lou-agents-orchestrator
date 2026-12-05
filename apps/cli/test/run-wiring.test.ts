@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildRunEnvironment, runTicket } from '../src/run/run-command.ts';
+import type { VerificationRunner } from '../src/run/run-preflight.ts';
 import { createSandboxedRunner } from '../src/run/sandboxed-runner.ts';
 import { SandboxedCommandRunner } from '@lou/sandbox';
 import { createGitHubSpy, readyDoctorProbes, resultFor } from './fakes.ts';
@@ -163,6 +164,7 @@ async function runWithRealAdapters(
   testScript: string | null = 'node -e "process.exit(0)"',
   seen?: AgentRunInput[],
   probes: DoctorProbes = readyDoctorProbes(),
+  verifier?: VerificationRunner,
 ): Promise<ReturnType<typeof createGitHubSpy>> {
   seedPackageJson(testScript);
   const github = createGitHubSpy(ISSUE);
@@ -182,6 +184,7 @@ async function runWithRealAdapters(
       runtime: createEditingRuntime(dir, seen),
       ask: () => Promise.resolve('yes'),
       preflightProbes: probes,
+      ...(verifier === undefined ? {} : { preflightVerifier: verifier }),
     },
   });
   await runTicket(env);
@@ -298,6 +301,60 @@ describe('the real run wiring', { timeout: SLOW }, () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(lines.join('\n')).toContain('Preflight notes');
     expect(lines.join('\n')).toContain('there is no harness yet');
+  });
+
+  it('keeps the run alive when the project tests already fail', async () => {
+    const seen: AgentRunInput[] = [];
+    await runWithRealAdapters('node -e "process.exit(0)"', seen, readyDoctorProbes(), {
+      run: () =>
+        Promise.resolve({
+          passed: false,
+          reason: 'the test command exited 1',
+          command: 'pnpm test',
+          exitCode: 1,
+          stdout: 'FAIL test/a.spec.ts',
+        }),
+    });
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(lines.join('\n')).not.toContain('Preflight failed');
+    expect(lines.join('\n')).toContain('Preflight notes');
+  });
+
+  it('hands the failing test command to every agent that has to make it green', async () => {
+    const seen: AgentRunInput[] = [];
+    await runWithRealAdapters('node -e "process.exit(0)"', seen, readyDoctorProbes(), {
+      run: () =>
+        Promise.resolve({
+          passed: false,
+          reason: 'the test command exited 1',
+          command: 'pnpm test',
+          exitCode: 1,
+          stdout: 'FAIL test/a.spec.ts',
+        }),
+    });
+
+    expect(instructionsFor(seen, 'planner').join('\n')).toContain('pnpm test');
+    expect(instructionsFor(seen, 'test-writer').join('\n')).toContain('Set the test harness up');
+    expect(instructionsFor(seen, 'developer').join('\n')).toContain(
+      'The suite must be green when you are done',
+    );
+  });
+
+  it('shows the human the state of the project tests at the gate', async () => {
+    await runWithRealAdapters('node -e "process.exit(0)"', undefined, readyDoctorProbes(), {
+      run: () =>
+        Promise.resolve({
+          passed: false,
+          reason: 'the test command exited 1',
+          command: 'pnpm test',
+          exitCode: 1,
+          stdout: 'FAIL test/a.spec.ts',
+        }),
+    });
+
+    expect(lines.join('\n')).toContain('The project tests are not green yet');
+    expect(lines.join('\n')).toContain('pnpm test');
   });
 
   it('stops before spending anything when gh is not authenticated', async () => {

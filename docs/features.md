@@ -8,6 +8,7 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-12](#f-12-lou-sets-up-the-tests-when-the-project-has-none)        | Lou sets up the tests when the project has none        | shipped | —                                    |
 | [F-11](#f-11-a-ticket-carries-itself-to-a-pull-request)              | A ticket carries itself to a pull request              | shipped | `c688ee1`, `5f613b1`                 |
 | [F-10](#f-10-lou-states-its-version-once)                            | Lou states its version once                            | shipped | `c688ee1`                            |
 | [F-09](#f-09-a-session-answers-every-question-it-is-asked)           | A session answers every question it is asked           | shipped | `9f8f420`                            |
@@ -19,6 +20,96 @@ A record without a reproducible proof is not a record.
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-12 Lou sets up the tests when the project has none
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-12                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | — (the commit of the pull request that carried this record)                      |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** A project that has no test command yet — or whose tests already fail —
+made `lou run` refuse to start. Nothing was run and nothing was spent:
+
+```text
+Preflight failed — nothing was run and nothing was spent.
+  ✖  Test verification — the test command exited 1
+     → Fix the test script so it actually runs and proves the build.
+```
+
+The remedy was written for a human, but the work was Lou's. Setting up a test harness and
+writing the first tests is exactly what the test agent is for. The pipeline never got there:
+the preflight stopped the run before the agent existed. A green project could be worked on; a
+brownfield project could not.
+
+**What it does.**
+
+- **The environment blocks the run. The project is Lou's job.** The GitHub CLI, the agent
+  runtime and the Git repository stay blocking: if they are broken, the run stops and says
+  why. The state of the project's tests is a note, not a wall.
+- The **baseline** — the command, the result and the tail of its output, with the secrets
+  redacted — reaches the three agents that have to act on it: the planner, because the setup
+  of the harness belongs in the plan; the test writer, because it writes the harness and the
+  tests; the developer, because it has to bring the suite to green.
+- The human **sees the baseline at the gate**, so they can reject the run if they do not want
+  Lou to touch the project's tests.
+- The promise at the end is unchanged: **no pull request without a green suite**. A suite that
+  never goes green loops back to the implementation until the iteration budget is spent, and
+  the run ends asking a human. "Verification over trust" is not weakened — it is applied at
+  the moment it matters.
+
+**Why it matters.** The product exists to carry a ticket to delivered code. Half of the
+projects a team owns have no test suite yet, or a red one. Refusing to work on them is not
+governance, it is a refusal to do the job.
+
+**How it works.**
+
+1. `apps/cli/src/run/run-preflight.ts` — the verification finding is advisory, and
+   `runPreflight` returns the baseline: the command, the exit code, the reason and the
+   redacted tail of the output. A project with no test script gets a baseline too, so the
+   agents see the absence as well as the failure.
+2. `apps/cli/src/run/baseline-prompt.ts` — one section that carries the baseline into a
+   prompt, with the instruction of the role that reads it.
+3. `apps/cli/src/run/opencode-steps.ts` — the planner, the test writer and the developer
+   prompts carry the section. The harness instruction now starts from the stack of the
+   project — its languages, its build files, its package manager — not from `package.json`.
+4. `apps/cli/src/run/terminal-keeper.ts` — the gate shows the baseline to the human.
+5. `apps/cli/src/run/run-command.ts` — the wiring: the preflight outcome feeds the steps and
+   the keeper, and the audit trail records what was not ready.
+
+**Problems encountered**
+
+| Symptom                                                                          | Source                                                                               | Proof                                                                                                                     | Resolution                                                               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| The preflight stopped the run before a single agent had run                      | `apps/cli/src/run/run-preflight.ts` — the verification finding was `blocking`        | `apps/cli/test/run-preflight.test.ts` → `never blocks the run on the state of the project tests`                          | The verification is advisory; the environment checks stay blocking       |
+| The agents were told to set a harness up, but not what the test command had said | `apps/cli/src/run/opencode-steps.ts` — the harness instruction was static            | `apps/cli/test/opencode-steps.test.ts` → `tells the test writer what the failing test command said`                       | The baseline is part of the prompt                                       |
+| The baseline could carry a secret the test command printed                       | the output of the project test command                                               | `apps/cli/test/run-preflight.test.ts` → `redacts the secrets the failing test command printed`                            | The output goes through the secret redactor and is cut to its last lines |
+| The audit trail said the preflight was fine, and hid the red suite               | `apps/cli/src/run/run-command.ts` — the reason was only written when the run stopped | `apps/cli/test/run-command.test.ts` → `records the preflight verdict and keeps the run alive when the project tests fail` | The reason lists every finding, blocking or not                          |
+
+**Proof**
+
+```
+apps/cli/test/run-preflight.test.ts   17 tests — the environment blocks, the project does not
+apps/cli/test/opencode-steps.test.ts  27 tests — the baseline reaches the three agents
+apps/cli/test/terminal-keeper.test.ts   4 tests — the human sees the baseline at the gate
+apps/cli/test/run-wiring.test.ts      31 tests — the real wiring, including the green promise
+apps/cli/test/run-command.test.ts     69 tests — the run survives a red suite, and refuses a broken environment
+```
+
+```text
+$ lou run 12
+  ⚠  Test verification — the test command exited 1
+     → Nothing to fix by hand: Lou hands this failure to the test agent, which sets the harness up and brings the suite to green.
+
+  Preflight notes — the run continues.
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 
