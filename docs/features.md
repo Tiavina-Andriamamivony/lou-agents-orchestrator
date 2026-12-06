@@ -8,6 +8,7 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-15](#f-15-the-runtime-flag-reaches-the-run-it-names)              | The runtime flag reaches the run it names              | shipped | `bbeb092`                            |
 | [F-14](#f-14-the-pull-request-closes-the-ticket)                     | The pull request closes the ticket                     | shipped | `dcdb177`                            |
 | [F-13](#f-13-the-copy-key-copies)                                    | The copy key copies                                    | shipped | `43ed851`                            |
 | [F-12](#f-12-lou-sets-up-the-tests-when-the-project-has-none)        | Lou sets up the tests when the project has none        | shipped | `f7f9067`                            |
@@ -22,6 +23,63 @@ A record without a reproducible proof is not a record.
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-15 The runtime flag reaches the run it names
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-15                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `bbeb092` (the fix and its tests)                                                |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** `--runtime` was parsed, validated and dropped. `lou run 80 --runtime
+claude` still went through the opencode gate — if opencode was missing, the command
+refused before starting — and the agents ran on opencode whatever the user asked for.
+
+**What it does.**
+
+- The opencode install is required only when the run will use opencode: the gate follows
+  the **effective runtime**.
+- The runtime travels into the run options, so `--runtime claude` builds a
+  `ClaudeCodeRuntime` and `--runtime opencode` an `OpenCodeRuntime`.
+- The default is untouched: no flag means opencode, and the gate stays exactly as it was.
+
+**Why it matters.** A flag that is accepted but ignored is worse than a flag that does not
+exist: the user reads the help, believes the run happens on the runtime they chose, and
+gets another one. The same rule as everywhere else in Lou — a promise that is made is a
+promise that is kept.
+
+**How it works.**
+
+1. `apps/cli/src/cli.ts` — `buildRunOptions()` carries the runtime, `needsOpenCode()` gates
+   on the effective runtime.
+2. `apps/cli/src/run/run-command.ts` — the run options are exported under the name they
+   carry, so the CLI can build them.
+
+**Problems encountered**
+
+| Symptom                           | Source                                                          | Proof                                                                                | Resolution                             |
+| --------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------- |
+| A claude run demanded opencode    | `apps/cli/src/cli.ts` — the gate ran before the flags were read | `apps/cli/test/cli.test.ts` → `does not send a claude run through the opencode gate` | The gate follows the effective runtime |
+| The runtime never reached the run | `apps/cli/src/cli.ts` — the options were built without it       | `apps/cli/test/cli.test.ts` → `forwards the runtime the flags selected into the run` | The options carry the runtime          |
+| The default could have drifted    | the runtime is optional                                         | `apps/cli/test/cli.test.ts` → `leaves the runtime unset when the flags chose none`   | No flag means opencode, as before      |
+
+**Proof**
+
+```
+apps/cli/test/cli.test.ts   33 tests — the gate, the forwarding, the default
+```
+
+```text
+$ lou run 80 --runtime claude
+(no opencode gate, the Claude Code runtime runs the agents)
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 
