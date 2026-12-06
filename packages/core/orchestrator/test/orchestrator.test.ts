@@ -433,6 +433,15 @@ describe('Orchestrator', () => {
     expect(body).toContain('APPROVED: clear and tested');
   });
 
+  it('closes the ticket the pull request came from', async () => {
+    const { orchestrator, github } = buildHarness();
+
+    await orchestrator.run();
+
+    const body = github.created[0]?.body ?? '';
+    expect(body).toContain('Closes #1');
+  });
+
   it('records only known audit events across the run', async () => {
     const { orchestrator, audit } = buildHarness();
 
