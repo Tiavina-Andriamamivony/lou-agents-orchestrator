@@ -80,4 +80,18 @@ describe('applyKey', () => {
     expect(state.query).toBe('');
     expect(state.searching).toBe(false);
   });
+
+  it('asks for a copy of the visible panel when c is pressed', () => {
+    const inspecting = applyKey({ ...INITIAL_STATE, runs: RUNS }, { kind: 'enter' });
+    const state = applyKey(inspecting, { kind: 'char', value: 'c' });
+
+    expect(state.copyRequest).toBe(1);
+  });
+
+  it('says what it did without promising a clipboard that may not be there', () => {
+    const inspecting = applyKey({ ...INITIAL_STATE, runs: RUNS }, { kind: 'enter' });
+    const state = applyKey(inspecting, { kind: 'char', value: 'c' });
+
+    expect(state.status).toBe('Sent the visible panel to the terminal clipboard.');
+  });
 });
