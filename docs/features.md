@@ -8,7 +8,8 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
-| [F-12](#f-12-lou-sets-up-the-tests-when-the-project-has-none)        | Lou sets up the tests when the project has none        | shipped | —                                    |
+| [F-13](#f-13-the-copy-key-copies)                                    | The copy key copies                                    | shipped | `43ed851`                            |
+| [F-12](#f-12-lou-sets-up-the-tests-when-the-project-has-none)        | Lou sets up the tests when the project has none        | shipped | `f7f9067`                            |
 | [F-11](#f-11-a-ticket-carries-itself-to-a-pull-request)              | A ticket carries itself to a pull request              | shipped | `c688ee1`, `5f613b1`                 |
 | [F-10](#f-10-lou-states-its-version-once)                            | Lou states its version once                            | shipped | `c688ee1`                            |
 | [F-09](#f-09-a-session-answers-every-question-it-is-asked)           | A session answers every question it is asked           | shipped | `9f8f420`                            |
@@ -23,13 +24,78 @@ A record without a reproducible proof is not a record.
 
 ---
 
+## F-13 The copy key copies
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-13                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `43ed851` (the fix and its tests)                                                |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** The footer of the run inspector said `c Copy`. Pressing `c` printed
+"Copied the visible panel to the terminal clipboard." — and nothing was sent. The user
+pressed the key, read a promise, and pasted nothing.
+
+**What it does.**
+
+- The visible panel goes to the terminal with the **OSC 52** sequence, the standard way for a
+  terminal application to put something in the clipboard.
+- What is copied is the text the user sees: the rendered frame, without the colour codes.
+- The status line says what actually happened: the panel was **sent** to the terminal
+  clipboard. A terminal that does not implement OSC 52 ignores the sequence, and the
+  application cannot know — so it does not claim a copy it cannot prove.
+- The reducer stays pure: the key press asks for a copy, the application performs it.
+
+**Why it matters.** It is the kind of small lie that costs the most: a user who trusts the
+first message stops checking the interface, and the interface stops being worth reading.
+Every other promise of this product is checked before it is made — the same has to be true
+of the status line.
+
+**How it works.**
+
+1. `apps/cli/src/tui/clipboard.ts` — `clipboardSequence()` builds the OSC 52 sequence with
+   the text in base64, `plainText()` strips the colour codes from the frame.
+2. `apps/cli/src/tui/terminal.ts` — `copyToClipboard()` writes the sequence to the terminal.
+3. `apps/cli/src/tui/app/state.ts` and `apps/cli/src/tui/app/reducer.ts` — the `c` key
+   increments a counter, the request the application watches.
+4. `apps/cli/src/tui/app/tui-app.ts` — when the counter changes, the application sends the
+   frame it just rendered.
+
+**Problems encountered**
+
+| Symptom                                                       | Source                                                                    | Proof                                                                                                | Resolution                                        |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| The key promised a copy and copied nothing                    | `apps/cli/src/tui/app/reducer.ts` — the status line was the whole feature | `apps/cli/test/tui/reducer.test.ts` → `asks for a copy of the visible panel when c is pressed`       | The reducer asks; the application sends           |
+| The copied text would have carried the colour codes           | the frame is painted with ANSI sequences                                  | `apps/cli/test/tui/clipboard.test.ts` → `copies the visible text without the colour codes`           | The codes are stripped before the text is encoded |
+| A text with accents or symbols would have broken the sequence | the sequence carries raw bytes                                            | `apps/cli/test/tui/clipboard.test.ts` → `encodes the text in base64, so no byte breaks the sequence` | The text is encoded in base64                     |
+
+**Proof**
+
+```
+apps/cli/test/tui/clipboard.test.ts   3 tests — the sequence, the encoding, the plain text
+apps/cli/test/tui/terminal.test.ts    1 test  — the terminal receives the sequence
+apps/cli/test/tui/reducer.test.ts    13 tests — the key press asks, and says what it did
+```
+
+```text
+$ lou inspect 80
+  ... press c ...
+  Sent the visible panel to the terminal clipboard.
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
+
+---
+
 ## F-12 Lou sets up the tests when the project has none
 
 | Field           | Value                                                                            |
 | --------------- | -------------------------------------------------------------------------------- |
 | **id**          | F-12                                                                             |
 | **status**      | shipped                                                                          |
-| **commits**     | — (the commit of the pull request that carried this record)                      |
+| **commits**     | `f7f9067` (the fix and its tests)                                                |
 | **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
 
 **In plain words.** A project that has no test command yet — or whose tests already fail —
