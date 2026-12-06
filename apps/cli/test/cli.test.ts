@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { runCli } from '../src/cli';
+import { buildRunOptions, runCli } from '../src/cli';
+import { parseRunArguments } from '../src/run/run-command';
+import type { RunArguments } from '../src/run/run-command';
 import type { DoctorProbes } from '../src/doctor/doctor-command';
 import { parseInitJsonFlag } from '../src/init/run-init';
 import type { RunsSnapshot, RunsStore } from '../src/runs/runs-list';
@@ -36,6 +38,14 @@ function missingOpenCode(): OpenCodeInstaller {
       return Promise.resolve(true);
     },
   };
+}
+
+function parsedRun(argv: readonly string[]): RunArguments {
+  const parsed = parseRunArguments(argv);
+  if (parsed === null) {
+    throw new Error(`the arguments should parse: ${argv.join(' ')}`);
+  }
+  return parsed;
 }
 
 describe('runCli', () => {
@@ -199,6 +209,36 @@ describe('runCli', () => {
     expect(code).toBe(1);
     expect(collector.out.join('\n')).toContain('opencode is required');
     expect(collector.out.join('\n')).not.toContain('Cannot fetch issue');
+  });
+
+  it('does not send a claude run through the opencode gate', async () => {
+    const collector = createCollector();
+    await runCli(['run', '7', '--runtime', 'claude'], {
+      reader: createMemoryReader({}),
+      cwd: '/work',
+      openCodeInstaller: missingOpenCode(),
+      interactive: false,
+      out: (line: string) => collector.out.push(line),
+      err: (line: string) => collector.err.push(line),
+    });
+
+    expect(collector.out.join('\n')).not.toContain('opencode is required');
+  });
+
+  it('forwards the runtime the flags selected into the run', () => {
+    const options = buildRunOptions(
+      parsedRun(['run', '7', '--runtime', 'claude']),
+      '/work',
+      () => {},
+    );
+
+    expect(options.runtime).toBe('claude');
+  });
+
+  it('leaves the runtime unset when the flags chose none', () => {
+    const options = buildRunOptions(parsedRun(['run', '7']), '/work', () => {});
+
+    expect(options.runtime).toBeUndefined();
   });
 
   it('bails out of run when the user declines the opencode install', async () => {

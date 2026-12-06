@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createNodeProjectReader } from './init/project-reader.ts';
 import type { ProjectReader } from './init/project-reader.ts';
 import { parseRunArguments, runProduction } from './run/run-command.ts';
-import type { RunArguments } from './run/run-command.ts';
+import type { RunArguments, RunOptions } from './run/run-command.ts';
 import { parseInitJsonFlag, runInit } from './init/run-init.ts';
 import { createRealDoctorProbes } from './doctor/real-probes.ts';
 import { formatDoctorReport, runDoctor } from './doctor/doctor-command.ts';
@@ -26,7 +26,11 @@ import {
   runUpgrade,
 } from './upgrade/upgrade-command.ts';
 import { DEFAULT_UPDATE_CHECK_INTERVAL_MS, maybeNotifyUpgrade } from './upgrade/upgrade-notice.ts';
-import { AGENT_RUNTIME_NAMES, readAgentRuntimeName } from './run/agent-runtime-factory.ts';
+import {
+  AGENT_RUNTIME_NAMES,
+  DEFAULT_AGENT_RUNTIME,
+  readAgentRuntimeName,
+} from './run/agent-runtime-factory.ts';
 import type { AgentRuntimeName } from './run/agent-runtime-factory.ts';
 import { createNodeRunsStore, runListRuns } from './runs/runs-list.ts';
 import type { RunsStore } from './runs/runs-list.ts';
@@ -274,6 +278,10 @@ async function requireOpenCode(env: CliEnv): Promise<boolean> {
   return status === 'present' || status === 'installed';
 }
 
+function needsOpenCode(parsed: RunArguments): boolean {
+  return (parsed.runtime ?? DEFAULT_AGENT_RUNTIME) === DEFAULT_AGENT_RUNTIME;
+}
+
 function preflightOptions(env: CliEnv): EnsureOpenCodeOptions {
   return {
     installer: env.openCodeInstaller ?? createLocalOpenCodeInstaller(),
@@ -296,26 +304,61 @@ async function handleRun(argv: readonly string[], env: CliEnv): Promise<number> 
   if (env.upgradeNotice !== undefined) {
     await env.upgradeNotice();
   }
-  if (!(await requireOpenCode(env))) {
+  if (needsOpenCode(parsed) && !(await requireOpenCode(env))) {
     return 1;
   }
   return executeRun(parsed, env);
 }
 
-function executeRun(parsed: RunArguments, env: CliEnv): Promise<number> {
-  return runProduction({
-    issueNumbers: parsed.issueNumbers,
-    dryRun: parsed.dryRun,
-    cwd: env.cwd,
-    out: env.out,
+interface AgentSettings {
+  readonly model?: string;
+  readonly modelsByAgent?: Readonly<Record<string, string>>;
+  readonly mcp?: Readonly<Record<string, string>>;
+  readonly runtime?: AgentRuntimeName;
+}
+
+function agentSettings(parsed: RunArguments): AgentSettings {
+  return {
     ...(parsed.model !== undefined ? { model: parsed.model } : {}),
     ...(parsed.modelsByAgent !== undefined ? { modelsByAgent: parsed.modelsByAgent } : {}),
     ...(parsed.mcp !== undefined ? { mcp: parsed.mcp } : {}),
+    ...(parsed.runtime !== undefined ? { runtime: parsed.runtime } : {}),
+  };
+}
+
+interface BudgetSettings {
+  readonly maxCostUsd?: number;
+  readonly maxMinutes?: number;
+  readonly agentTimeoutMs?: number;
+  readonly maxConcurrency?: number;
+}
+
+function budgetSettings(parsed: RunArguments): BudgetSettings {
+  return {
     ...(parsed.maxCostUsd !== undefined ? { maxCostUsd: parsed.maxCostUsd } : {}),
     ...(parsed.maxMinutes !== undefined ? { maxMinutes: parsed.maxMinutes } : {}),
     ...(parsed.agentTimeoutMs !== undefined ? { agentTimeoutMs: parsed.agentTimeoutMs } : {}),
     ...(parsed.maxConcurrency !== undefined ? { maxConcurrency: parsed.maxConcurrency } : {}),
-  }).catch((error: unknown) => {
+  };
+}
+
+export function buildRunOptions(
+  parsed: RunArguments,
+  cwd: string,
+  out: (line: string) => void,
+): RunOptions {
+  return {
+    issueNumbers: parsed.issueNumbers,
+    dryRun: parsed.dryRun,
+    cwd,
+    out,
+    ...agentSettings(parsed),
+    ...budgetSettings(parsed),
+  };
+}
+
+function executeRun(parsed: RunArguments, env: CliEnv): Promise<number> {
+  return runProduction(buildRunOptions(parsed, env.cwd, env.out)).catch((error: unknown) => {
     env.err(`lou run failed: ${errorMessage(error)}`);
     return 1;
   });
