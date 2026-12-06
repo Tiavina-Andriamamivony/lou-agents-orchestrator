@@ -16,6 +16,8 @@ export function buildPullRequestBody(input: PullRequestBodyInput): string {
   const summary =
     input.implementationSummary.length > 0 ? input.implementationSummary : '(no summary)';
   return [
+    `Closes #${input.issue.number}`,
+    '',
     '## Ticket',
     `#${input.issue.number} — ${input.issue.title}`,
     '',
