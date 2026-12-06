@@ -12,7 +12,14 @@ function failing(label: string, detail: string): () => Promise<DoctorCheck> {
   return () => Promise.resolve({ label, ok: false, detail });
 }
 
-function verifier(result: { passed: boolean; reason?: string }): VerificationRunner {
+function verifier(result: {
+  passed: boolean;
+  reason?: string;
+  command?: string;
+  exitCode?: number;
+  stdout?: string;
+  stderr?: string;
+}): VerificationRunner {
   return { run: () => Promise.resolve(result) };
 }
 
@@ -79,7 +86,7 @@ describe('runPreflight', () => {
     expect(outcome.findings[0]?.remedy).toContain('git init');
   });
 
-  it('fails when the test script proves nothing', async () => {
+  it('lets a project whose tests prove nothing start, flagging it as advisory', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'true' } }));
 
@@ -90,7 +97,7 @@ describe('runPreflight', () => {
       verifier({ passed: false, reason: 'the test command ran no test (vitest)' }),
     );
 
-    expect(outcome.ok).toBe(false);
+    expect(outcome.ok).toBe(true);
     expect(outcome.findings.map((f) => f.label)).toContain('Test verification');
   });
 
@@ -139,7 +146,7 @@ describe('runPreflight', () => {
     expect(invocations).toBe(0);
   });
 
-  it('keeps a declared but failing harness blocking', async () => {
+  it('never blocks the run on the state of the project tests', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
 
@@ -150,9 +157,70 @@ describe('runPreflight', () => {
       verifier({ passed: false, reason: 'the test command exited 1' }),
     );
 
-    expect(outcome.ok).toBe(false);
-    expect(outcome.findings[0]?.severity).toBe('blocking');
+    expect(outcome.ok).toBe(true);
+    expect(outcome.findings[0]?.severity).toBe('advisory');
     expect(outcome.findings[0]?.label).toBe('Test verification');
+  });
+
+  it('hands the failing test command to the agents as the baseline', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
+
+    const outcome = await runPreflight(
+      probes(),
+      cwd,
+      'opencode',
+      verifier({
+        passed: false,
+        reason: 'the test command exited 1',
+        command: 'pnpm test',
+        exitCode: 1,
+        stdout: 'FAIL test/a.spec.ts',
+      }),
+    );
+
+    expect(outcome.baseline?.command).toBe('pnpm test');
+    expect(outcome.baseline?.exitCode).toBe(1);
+    expect(outcome.baseline?.reason).toBe('the test command exited 1');
+    expect(outcome.baseline?.output).toContain('FAIL test/a.spec.ts');
+  });
+
+  it('describes a missing harness as a baseline the agents can act on', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { build: 'tsc' } }));
+
+    const outcome = await runPreflight(probes(), cwd, 'opencode', PROVING);
+
+    expect(outcome.baseline?.reason).toContain('there is no test harness yet');
+    expect(outcome.baseline?.command).toBe('pnpm test');
+  });
+
+  it('has no baseline when the suite already proves something', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
+
+    const outcome = await runPreflight(probes(), cwd, 'opencode', PROVING);
+
+    expect(outcome.baseline).toBeNull();
+  });
+
+  it('redacts the secrets the failing test command printed', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
+
+    const outcome = await runPreflight(
+      probes(),
+      cwd,
+      'opencode',
+      verifier({
+        passed: false,
+        reason: 'the test command exited 1',
+        stdout: 'api_key=sk-abcdefghijklmnopqrstuvwxyz012345',
+      }),
+    );
+
+    expect(outcome.baseline?.output).not.toContain('sk-abcdefghijklmnopqrstuvwxyz012345');
+    expect(outcome.baseline?.output).toContain('[redacted]');
   });
 
   it('passes when the project declares a test script', async () => {
@@ -180,7 +248,7 @@ describe('runPreflight', () => {
     expect(outcome.ok).toBe(true);
   });
 
-  it('fails when the test command cannot finish inside the bound', async () => {
+  it('keeps a failing test command as a note, not a wall', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'lou-preflight-'));
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
 
@@ -188,7 +256,8 @@ describe('runPreflight', () => {
       run: () => Promise.reject(new Error('the test run was interrupted')),
     });
 
-    expect(outcome.ok).toBe(false);
+    expect(outcome.ok).toBe(true);
     expect(outcome.findings[0]?.detail).toContain('interrupted');
+    expect(outcome.baseline?.reason).toContain('interrupted');
   });
 });

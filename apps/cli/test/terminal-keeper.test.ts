@@ -61,4 +61,29 @@ describe('createTerminalKeeper', () => {
     expect(got).toEqual(['oauth', '1h']);
     expect(asked).toBe(2);
   });
+
+  it('shows the human the state of the project tests at the gate', async () => {
+    const { out } = collector();
+    const keeper = createTerminalKeeper({
+      ask: () => Promise.resolve('y'),
+      out: (line) => out.push(line),
+      baseline: {
+        command: 'pnpm test',
+        exitCode: 1,
+        reason: 'the test command exited 1',
+        output: 'FAIL test/a.spec.ts',
+      },
+    });
+
+    await keeper.decide({
+      runId: 'run-1',
+      kind: 'plan',
+      subject: 'feat: reset password',
+      details: 'plan details',
+    });
+
+    const shown = out.join('\n');
+    expect(shown).toContain('pnpm test');
+    expect(shown).toContain('the test command exited 1');
+  });
 });

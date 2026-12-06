@@ -171,7 +171,7 @@ describe('runTicket', () => {
     expect(runtime.runs).toHaveLength(0);
   });
 
-  it('records a failing preflight verdict and runs no agent', async () => {
+  it('records the preflight verdict and keeps the run alive when the project tests fail', async () => {
     const { env, audit, runtime, out } = buildEnv(happyReplies());
     const root = mkdtempSync(join(tmpdir(), 'lou-command-'));
     writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
@@ -184,9 +184,29 @@ describe('runTicket', () => {
     const code = await runTicket(broken);
 
     const preflight = audit.events().find((event) => event.target === 'preflight');
+    expect(code).toBe(0);
+    expect(preflight?.result).toBe('success');
+    expect(preflight?.reason).toContain('no test ran');
+    expect(runtime.runs.length).toBeGreaterThan(0);
+    expect(out.join('\n')).toContain('Preflight notes');
+  });
+
+  it('runs no agent when the environment is not ready', async () => {
+    const { env, audit, runtime, out } = buildEnv(happyReplies());
+    const broken: RunEnvironment = {
+      ...env,
+      preflightProbes: {
+        ...readyDoctorProbes(),
+        gitHubCli: () =>
+          Promise.resolve({ label: 'GitHub CLI', ok: false, detail: 'gh not authenticated' }),
+      },
+    };
+
+    const code = await runTicket(broken);
+
+    const preflight = audit.events().find((event) => event.target === 'preflight');
     expect(code).toBe(1);
     expect(preflight?.result).toBe('failure');
-    expect(preflight?.reason).toContain('no test ran');
     expect(runtime.runs).toHaveLength(0);
     expect(out.join('\n')).toContain('Preflight failed');
   });

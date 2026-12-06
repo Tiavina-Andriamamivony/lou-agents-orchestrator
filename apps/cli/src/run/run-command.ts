@@ -42,8 +42,8 @@ import { createRealDoctorProbes } from '../doctor/real-probes.ts';
 import type { DoctorProbes } from '../doctor/doctor-command.ts';
 import { RedactingAuditLog } from './redacting-audit-log.ts';
 import { runPreflight } from './run-preflight.ts';
-import type { PreflightFinding, PreflightSeverity } from './run-preflight.ts';
-import type { VerificationRunner } from './run-preflight.ts';
+import type { PreflightFinding, PreflightOutcome, PreflightSeverity } from './run-preflight.ts';
+import type { TestBaseline, VerificationRunner } from './run-preflight.ts';
 import { pruneRunCycles } from './run-retention.ts';
 import { mapWithConcurrency } from './concurrency.ts';
 import { createTerminalKeeper } from './terminal-keeper.ts';
@@ -637,14 +637,16 @@ interface LoggedSteps {
   readonly trace: RunTrace;
   readonly log: AgentLogSink;
   readonly usage: RunUsageTracker;
+  readonly baseline: TestBaseline | null;
 }
 
 function loggedSteps(input: LoggedSteps): OrchestratorSteps {
-  const { env, runtime, constitution, trace, log, usage } = input;
+  const { env, runtime, constitution, trace, log, usage, baseline } = input;
   return createOpenCodeSteps({
     runtime,
     workspace: env.workspace,
     constitution: formatConstitution(constitution),
+    ...(baseline === null ? {} : { baseline }),
     onOutput: (chunk) => {
       log.write(chunk);
     },
@@ -677,23 +679,23 @@ function stamp(): string {
   return new Date().toISOString().replace(/[^0-9]/g, '');
 }
 
-async function preflightOk(
+async function preflight(
   env: RunEnvironment,
   style: Styler,
   invocationId: string,
-): Promise<boolean> {
+): Promise<PreflightOutcome> {
   const probes = env.preflightProbes ?? createRealDoctorProbes(env.root);
   const outcome = await runPreflight(probes, env.root, env.runtimeName, env.verifier);
   await recordPreflight(env, outcome, invocationId);
   if (outcome.ok) {
     reportAdvisories(env, style, outcome.findings);
-    return true;
+    return outcome;
   }
   env.out('');
   env.out(style.red('Preflight failed — nothing was run and nothing was spent.'));
   reportFindings(env, style, outcome.findings, 'blocking');
   env.out('');
-  return false;
+  return outcome;
 }
 
 function reportAdvisories(
@@ -738,9 +740,10 @@ async function recordPreflight(
     event: 'test_finished',
     target: 'preflight',
     result: outcome.ok ? 'success' : 'failure',
-    reason: outcome.ok
-      ? 'every prerequisite was ready'
-      : outcome.findings.map((f) => `${f.label}: ${f.detail}`).join('; '),
+    reason:
+      outcome.findings.length === 0
+        ? 'every prerequisite was ready'
+        : outcome.findings.map((f) => `${f.label}: ${f.detail}`).join('; '),
   });
 }
 
@@ -757,13 +760,14 @@ async function createRunContext(
   env: RunEnvironment,
   issue: GitHubIssue,
   style: Styler,
+  baseline: TestBaseline | null,
 ): Promise<RunContext> {
   const runtime = boundedRuntime(env);
   const constitution = await loadConstitution(env.root, env.out);
   const trace = startTrace(env, issue, style);
   const log = new AgentLogSink({ directory: agentLogDir(env.root, issue.number) });
   const usage = new RunUsageTracker();
-  const steps = loggedSteps({ env, runtime, constitution, trace, log, usage });
+  const steps = loggedSteps({ env, runtime, constitution, trace, log, usage, baseline });
   return { runtime, constitution, trace, log, usage, steps };
 }
 
@@ -774,10 +778,11 @@ export async function runTicket(env: RunEnvironment): Promise<number> {
   }
   const style = createStyler(env.isTty ?? process.stdout.isTTY);
   const invocation = newInvocationId();
-  if (!(await preflightOk(env, style, invocation))) {
+  const preflightOutcome = await preflight(env, style, invocation);
+  if (!preflightOutcome.ok) {
     return 1;
   }
-  const context = await createRunContext(env, issue, style);
+  const context = await createRunContext(env, issue, style, preflightOutcome.baseline);
   if (env.dryRun) {
     return runDryRun(issue, env, context.steps, context.trace);
   }
@@ -792,6 +797,7 @@ export async function runTicket(env: RunEnvironment): Promise<number> {
     log: context.log,
     invocation,
     usage: context.usage,
+    baseline: preflightOutcome.baseline,
   });
   const outcome = await tracedRun(orchestrator, context.trace);
   await writeSummary({ env, issue, outcome, startedAt, usage: context.usage });
@@ -846,8 +852,9 @@ function buildOrchestrator(input: {
   readonly log: AgentLogSink;
   readonly invocation: string;
   readonly usage: RunUsageTracker;
+  readonly baseline: TestBaseline | null;
 }): Orchestrator {
-  const { env, issue, runtime, steps, constitution, trace, log, usage } = input;
+  const { env, issue, runtime, steps, constitution, trace, log, usage, baseline } = input;
   return new Orchestrator({
     runId: `run-${issue.number}`,
     issue,
@@ -858,6 +865,7 @@ function buildOrchestrator(input: {
       ask: env.ask,
       out: env.out,
       style: createStyler(env.isTty ?? process.stdout.isTTY),
+      ...(baseline === null ? {} : { baseline }),
     }),
     reviewer: new ReviewerAgent({
       runtime,
