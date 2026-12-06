@@ -8,6 +8,7 @@ A record without a reproducible proof is not a record.
 
 | ID                                                                   | Title                                                  | Status  | Commits                              |
 | -------------------------------------------------------------------- | ------------------------------------------------------ | ------- | ------------------------------------ |
+| [F-14](#f-14-the-pull-request-closes-the-ticket)                     | The pull request closes the ticket                     | shipped | `dcdb177`                            |
 | [F-13](#f-13-the-copy-key-copies)                                    | The copy key copies                                    | shipped | `43ed851`                            |
 | [F-12](#f-12-lou-sets-up-the-tests-when-the-project-has-none)        | Lou sets up the tests when the project has none        | shipped | `f7f9067`                            |
 | [F-11](#f-11-a-ticket-carries-itself-to-a-pull-request)              | A ticket carries itself to a pull request              | shipped | `c688ee1`, `5f613b1`                 |
@@ -21,6 +22,63 @@ A record without a reproducible proof is not a record.
 | [F-03](#f-03-a-reviewer-that-repeats-itself-goes-to-a-human)         | A reviewer that repeats itself goes to a human         | shipped | `9a002eb`                            |
 | [F-02](#f-02-the-developer-receives-the-review-verdict)              | The developer receives the review verdict              | shipped | `7feb9ce`                            |
 | [F-01](#f-01-a-sentence-can-never-reach-git-add)                     | A sentence can never reach `git add`                   | shipped | `21aee1f`                            |
+
+---
+
+## F-14 The pull request closes the ticket
+
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| **id**          | F-14                                                                             |
+| **status**      | shipped                                                                          |
+| **commits**     | `dcdb177` (the fix and its tests)                                                |
+| **environment** | `dev` — branched from `main`; `dev` does not exist yet, see §8 of the onboarding |
+
+**In plain words.** Lou opened the pull request but never closed the ticket it came from.
+The body carried the ticket as a reference — `#80 — fix(release): …` — and a reference is
+not a closure. The proof run had to close issue #80 by hand after merging pull request
+#91.
+
+**What it does.**
+
+- The body starts with `Closes #<issue number>` on its own line, where GitHub expects the
+  closing keyword.
+- Everything else stays: the ticket line remains a human-readable reference, and the
+  summary, the plan, the tests and the review are untouched.
+- A named test reads the body the orchestrator sends and proves the keyword is there.
+
+**Why it matters.** A ticket that stays open after its code is delivered makes the board
+lie: the work is done, the ticket says it is not. The whole promise of Lou is that a
+ticket travels to delivered code — the last step of that journey is the ticket closing
+itself.
+
+**How it works.**
+
+1. `packages/core/orchestrator/src/pr-body.ts` — `buildPullRequestBody()` writes the
+   closing keyword before the ticket section.
+2. `packages/core/orchestrator/src/orchestrator.ts` — the body the orchestrator sends to
+   `GitHubAdapter.createPullRequest()` is the one the builder produced.
+
+**Problems encountered**
+
+| Symptom                                         | Source                                                           | Proof                                                                                                           | Resolution                                          |
+| ----------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| The ticket stayed open after its code landed    | `packages/core/orchestrator/src/pr-body.ts` — no closing keyword | `packages/core/orchestrator/test/orchestrator.test.ts` → `closes the ticket the pull request came from`         | The body carries `Closes #<number>`                 |
+| The body could have lost its readable reference | the ticket line and the closing keyword are the same fact        | `packages/core/orchestrator/test/orchestrator.test.ts` → `composes the pull request body from the run outcomes` | The reference stays, the keyword is added beside it |
+
+**Proof**
+
+```
+packages/core/orchestrator/test/orchestrator.test.ts   37 tests — the body carries the keyword
+```
+
+```text
+$ gh issue list --state open
+(empty — issue #100 closed itself when pull request #101 merged)
+```
+
+**Deviation from §8.** The branch was cut from `main` because `dev` does not exist yet. The
+pull request targets `main`.
 
 ---
 
