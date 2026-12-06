@@ -15,6 +15,7 @@ export interface AppState {
   readonly logLevel: LogLevel;
   readonly status: string;
   readonly quit: boolean;
+  readonly copyRequest: number;
 }
 
 export const INITIAL_STATE: AppState = {
@@ -28,6 +29,7 @@ export const INITIAL_STATE: AppState = {
   logLevel: 'all',
   status: '',
   quit: false,
+  copyRequest: 0,
 };
 
 export function selectedRun(state: AppState): RunRecord | undefined {

@@ -1,5 +1,6 @@
 import type { Key } from './app/keys.ts';
 import { decodeKeys } from './app/keys.ts';
+import { clipboardSequence } from './clipboard.ts';
 
 const ALT_SCREEN_ON = '\u001b[?1049h';
 const ALT_SCREEN_OFF = '\u001b[?1049l';
@@ -62,6 +63,10 @@ export class TuiTerminal {
 
   render(lines: readonly string[]): void {
     this.output.write(`${HOME}${CLEAR}${lines.join('\r\n')}\r\n`);
+  }
+
+  copyToClipboard(text: string): void {
+    this.output.write(clipboardSequence(text));
   }
 
   columns(): number {

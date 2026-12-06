@@ -106,7 +106,11 @@ function applyInspectorChar(state: AppState, value: string): AppState {
     return { ...state, logLevel: level, status: `Log filter: ${level}` };
   }
   if (value === 'c') {
-    return { ...state, status: 'Copied the visible panel to the terminal clipboard.' };
+    return {
+      ...state,
+      copyRequest: state.copyRequest + 1,
+      status: 'Sent the visible panel to the terminal clipboard.',
+    };
   }
   if (value === 'q') {
     return { ...state, quit: true };

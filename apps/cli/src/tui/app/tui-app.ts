@@ -1,6 +1,7 @@
 import type { AppState } from './state.ts';
 import { applyKey } from './reducer.ts';
 import { renderFrame } from './render.ts';
+import { plainText } from '../clipboard.ts';
 import type { RunStore } from '../data/run-store.ts';
 import type { Theme } from '../theme.ts';
 import type { IconSet } from '../icons.ts';
@@ -28,6 +29,7 @@ export class TuiApp {
   private state: AppState;
   private timer: NodeJS.Timeout | undefined;
   private resolve: ((code: number) => void) | undefined;
+  private copied = 0;
 
   constructor(options: TuiAppOptions) {
     this.options = options;
@@ -92,5 +94,14 @@ export class TuiApp {
       config: this.options.config,
     });
     terminal.render(lines);
+    this.copyIfRequested(lines);
+  }
+
+  private copyIfRequested(lines: readonly string[]): void {
+    if (this.state.copyRequest === this.copied) {
+      return;
+    }
+    this.copied = this.state.copyRequest;
+    this.options.terminal.copyToClipboard(plainText(lines));
   }
 }
