@@ -94,7 +94,7 @@ export interface RunSummary {
   readonly usageByAgent?: readonly AgentUsage[];
 }
 
-interface ProductionRunOptions {
+export interface RunOptions {
   readonly issueNumbers: readonly number[];
   readonly cwd: string;
   readonly out: (line: string) => void;
@@ -425,7 +425,7 @@ function agentSettings(settings: {
   };
 }
 
-export async function runProduction(options: ProductionRunOptions): Promise<number> {
+export async function runProduction(options: RunOptions): Promise<number> {
   const many = options.issueNumbers.length > 1;
   const worktrees = defaultWorktrees(options.cwd);
   return runBatch(
@@ -477,7 +477,7 @@ function dropLeftoverDirectory(path: string): void {
 
 async function runOne(
   issueNumber: number,
-  options: ProductionRunOptions,
+  options: RunOptions,
   many: boolean,
   worktrees: GitWorktrees,
 ): Promise<number> {
@@ -503,7 +503,7 @@ function defaultWorktrees(root: string): GitWorktrees {
 }
 
 async function runTicketWithin(
-  options: ProductionRunOptions,
+  options: RunOptions,
   issueNumber: number,
   workspace: string,
   many: boolean,
@@ -525,7 +525,7 @@ interface RunTicketWiring {
 }
 
 interface RunTicketRequest {
-  readonly options: ProductionRunOptions;
+  readonly options: RunOptions;
   readonly issueNumber: number;
   readonly workspace: string;
   readonly many: boolean;
@@ -543,7 +543,7 @@ interface ProductionAdapters {
 function buildAdapters(
   workspace: string,
   auditFile: string,
-  options: ProductionRunOptions,
+  options: RunOptions,
   wiring: RunTicketWiring,
 ): ProductionAdapters {
   return {
